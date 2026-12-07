@@ -28,6 +28,7 @@ from memory.retrieval.search import search as run_search
 from memory.retrieval.semantic import create_semantic_index
 from memory.retrieval.timeline import recent_changes
 from memory.store.db import connect, index_path, memory_dir
+from memory.stdio import utf8_when_redirected
 from memory.sync.reconcile import detect_drift
 from memory.sync.watch import WatchOutcome, watch_vault
 from memory.temporal import TemporalQualifierError, parse_temporal_filter
@@ -553,12 +554,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    utf8_when_redirected()
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
         return int(args.handler(args))
     except LookupError as error:
         print(str(error), file=sys.stderr)
+        return 2
+    except UnicodeDecodeError as error:
+        print(
+            f"stdin is not valid UTF-8 ({error}); write the note to a file and pass --from-file",
+            file=sys.stderr,
+        )
         return 2
     except NoteError as error:
         print(str(error), file=sys.stderr)

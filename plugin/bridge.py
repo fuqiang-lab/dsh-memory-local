@@ -36,6 +36,7 @@ from memory.retrieval.query import SearchItemType, SearchQuery, parse_since
 from memory.retrieval.search import search as run_search
 from memory.retrieval.timeline import recent_changes
 from memory.store.db import connect, index_path
+from memory.stdio import utf8_when_redirected
 
 DONE_WORDS = re.compile(
     r"(?i)(?:^|\b)(?:done|complete|completed|closed|cancelled|canceled|archived)(?:\b|$)"
@@ -812,6 +813,9 @@ COMMANDS = {
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Before the first read: a redirected stdin decoded with the locale codec cannot be
+    # recovered, and an already-read stream refuses to be reconfigured.
+    utf8_when_redirected()
     parser = argparse.ArgumentParser(prog="dsh-memory-local-bridge")
     parser.add_argument("command", choices=sorted(COMMANDS))
     parser.add_argument("--vault", required=True)

@@ -7,11 +7,17 @@ and every other test still passed: nothing outside `cli.py` imports it.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+import memory
 from memory.cli import build_parser, main
+
+SRC = str(Path(memory.__file__).resolve().parent.parent)
 
 EXPECTED_COMMANDS = {
     "context",
@@ -64,6 +70,13 @@ def test_each_command_parses_its_required_arguments():
 
 def run(argv: list[str]) -> int:
     return main(argv)
+
+
+def child_env() -> dict[str, str]:
+    """A child process env with no UTF-8 forcing inherited, and this checkout importable."""
+    env = {name: value for name, value in os.environ.items() if not name.startswith("PYTHON")}
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [SRC, os.environ.get("PYTHONPATH")]))
+    return env
 
 
 def test_write_then_read_then_delete_round_trips(tmp_path: Path, capsys):
@@ -125,3 +138,78 @@ def test_a_malformed_temporal_filter_is_refused(tmp_path: Path, capsys):
     code = run(["--vault", str(tmp_path), "search", "x", "--valid-at", "not-a-date"])
     assert code == 2
     assert "unparseable bound" in capsys.readouterr().err
+
+
+def test_a_redirected_stream_gets_utf8_whatever_the_locale_holds(tmp_path: Path, capsys):
+    """A body with a character the locale cannot encode must not kill the process.
+
+    Python encodes a redirected stdout with the locale codec. On a `cp936`/`gbk` host a
+    note containing an emoji therefore used to raise `UnicodeEncodeError`, exit 1, and
+    hand back an empty document -- while the same note read fine on a UTF-8 console.
+    This runs the real entrypoint in a child process because in-process capture does not
+    reproduce a locale-encoded stream.
+    """
+    vault = tmp_path
+    (vault / "notes").mkdir()
+    (vault / "notes" / "emoji.md").write_text(
+        "# Emoji\n\n- [fact] 缓存用 Redis 🚀 上线即生效\n", encoding="utf-8"
+    )
+    assert run(["--vault", str(vault), "reindex"]) == 0
+    capsys.readouterr()
+
+    # Drop any UTF-8 forcing this test process inherited; the bug needed both absent.
+    completed = subprocess.run(
+        [sys.executable, "-m", "memory.cli", "--vault", str(vault), "read", "notes/emoji.md", "--json"],
+        capture_output=True,
+        env=child_env(),
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr.decode("utf-8", "replace")
+    payload = json.loads(completed.stdout.decode("utf-8"))
+    assert "🚀" in payload["observations"][0]["content"]
+
+
+def test_a_piped_body_is_read_as_utf8(tmp_path: Path):
+    """Stdin is the other half of the codec problem, and the more dangerous one.
+
+    Windows decodes a redirected stdin with the locale codec *and* `surrogateescape`, so
+    a UTF-8 body was not rejected -- it became lone surrogates that only failed later, at
+    the UTF-8 encode inside the write path, leaving no file behind.
+    """
+    body = "# 标题\n\n- [fact] 缓存用 Redis 🚀 上线即生效\n".encode("utf-8")
+    completed = subprocess.run(
+        [sys.executable, "-m", "memory.cli", "--vault", str(tmp_path), "write", "notes/piped.md"],
+        input=body,
+        capture_output=True,
+        env=child_env(),
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr.decode("utf-8", "replace")
+    assert "created notes/piped.md" in completed.stdout.decode("utf-8")
+    written = (tmp_path / "notes" / "piped.md").read_text(encoding="utf-8")
+    assert "缓存用 Redis 🚀 上线即生效" in written
+
+
+def test_a_piped_body_that_is_not_utf8_is_refused_rather_than_mangled(tmp_path: Path):
+    """A body we cannot read must be named, not turned into surrogate text.
+
+    Under `surrogateescape` the unreadable bytes survived every check and the failure
+    surfaced as `'utf-8' codec can't encode ... surrogates not allowed`, which says
+    nothing about the pipe. Refusing at the read keeps the note absent and the reason
+    true.
+    """
+    completed = subprocess.run(
+        [sys.executable, "-m", "memory.cli", "--vault", str(tmp_path), "write", "notes/gbk.md"],
+        input="缓存用 Redis 上线\n".encode("gbk"),
+        capture_output=True,
+        env=child_env(),
+        check=False,
+    )
+
+    assert completed.returncode == 2
+    assert "stdin is not valid UTF-8" in completed.stderr.decode("utf-8")
+    assert "Traceback" not in completed.stderr.decode("utf-8")
+    assert not (tmp_path / "notes" / "gbk.md").exists()
+

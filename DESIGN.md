@@ -269,6 +269,7 @@ src/memory/
   vault.py   写入边界：文件 I/O + 修订守卫，调用投影
   sync/      watch.py  reconcile.py
   api/       tools.py  mcp.py
+  stdio.py   非终端流的 UTF-8 约定：CLI 与 bridge 共用，stdin 用 strict 错误处理
 ```
 
 关键约束：`store/` **不得** import `index/`；`markdown/` 不得 import 其他任何业务模块。这样解析器可以独立单测，投影可以独立重放。
