@@ -16,6 +16,11 @@ const TRIGGER_PATTERNS = [
 
 const DONE = /(?<!未)(?:已完成|完成|关闭|取消|归档)|(?:\b(?:done|completed?|closed|cancell?ed|archived)\b)/i
 
+/** One `[Tool] name` row per distinct tool, and only while real budget remains. */
+const TOOL_ROW_LIMIT = 8
+const TOOL_ROW_MAX_CHARS = 200
+const TOOL_ROW_CHARS = 12
+
 /** Text blocks of a message, joined without inventing separators. */
 export function messageText(message) {
   if (!message || !Array.isArray(message.content)) return ''
@@ -185,11 +190,17 @@ function collectTranscript(events, config) {
     budget -= bounded.length
   }
 
+  // Tool rows carry a bare name, so a long tool-heavy turn would spend the whole
+  // remaining budget replaying `[Tool] pwsh` until nothing else fits. Keep the
+  // first distinct call per name and only when the leftover budget is substantial;
+  // the per-name counts in the summary already record the rest.
+  const seenTools = new Set()
   let toolCount = 0
   for (const candidate of candidates) {
-    if (candidate.primary || budget <= 0 || toolCount >= 24) continue
-    const bounded = truncate(candidate.text, Math.min(200, budget))
-    if (!bounded) continue
+    if (candidate.primary || toolCount >= TOOL_ROW_LIMIT) continue
+    if (seenTools.has(candidate.text) || budget < TOOL_ROW_CHARS * 2) continue
+    seenTools.add(candidate.text)
+    const bounded = truncate(candidate.text, TOOL_ROW_MAX_CHARS)
     selected.push({ ...candidate, text: bounded })
     budget -= bounded.length
     toolCount += 1

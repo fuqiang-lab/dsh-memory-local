@@ -123,6 +123,42 @@ test('buildTurnCheckpoint keeps the human request, assistant outcome, and tool n
   assert.equal(snapshot.title, 'Session a7ba1e4a — example-project')
 })
 
+test('buildTurnCheckpoint keeps at most one transcript row per tool in a tool-heavy turn', () => {
+  const events = [
+    { seq: 0, type: 'turn/start', data: { turn: 1 } },
+    {
+      seq: 1,
+      type: 'user/message',
+      data: { role: 'user', content: [{ type: 'text', text: '跑一下测试' }], source: { kind: 'user' } },
+    },
+  ]
+  let seq = 2
+  for (let index = 0; index < 30; index += 1) {
+    events.push({ seq: seq++, type: 'tool/call', data: { name: 'pwsh', callId: `call-${index}` } })
+  }
+  events.push({ seq: seq++, type: 'tool/call', data: { name: 'read', callId: 'call-read' } })
+  // One long assistant reply exhausts the shared budget before tool rows are projected.
+  events.push({
+    seq: seq++,
+    type: 'assistant/message',
+    data: { message: { role: 'assistant', content: [{ type: 'text', text: 'A'.repeat(6000) }] } },
+  })
+  const session = {
+    id: 'session-heavyturn',
+    header: { createdAt: Date.UTC(2026, 11, 6, 14, 0, 0) },
+    ownEvents: () => events,
+    surface: { nodes: [] },
+  }
+
+  const snapshot = buildTurnCheckpoint({ session, turn: 1, cwd, config })
+  const transcript = snapshot.section.split('#### 对话摘录')[1] ?? ''
+  const toolRows = transcript.match(/\[Tool\] [^\n]*/g) ?? []
+
+  assert.ok(toolRows.length <= 2, `expected at most 2 tool rows, got ${toolRows.length}`)
+  assert.equal(new Set(toolRows).size, toolRows.length, 'no tool name is replayed twice')
+  assert.match(snapshot.section, /\[工具\] pwsh×30/u, 'the summary still records every call')
+})
+
 test('buildCompactionCheckpoint snapshots the visible surface before replacement', () => {
   const events = [
     {
