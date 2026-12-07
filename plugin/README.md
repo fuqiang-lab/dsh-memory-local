@@ -187,3 +187,9 @@ duplicate-briefing suppression, a failed interpreter that must not fail agent
 creation, the browser bundle's Settings registration, and an initial page render.
 The Host Remote service is additionally exercised end to end against a temporary
 vault with the real Python bridge.
+
+`test/acceptance.test.mjs` is the post-installation acceptance matrix: the `mem` CLI
+(read/write/edit/move/delete, temporal and category filters, `doctor --verify`,
+`watch --once` convergence), rebuilding the index after `.memory/` is deleted, the
+settings-page bridge surface including checksum-conflict refusal, and all four Host
+triggers driven through `apply()`.

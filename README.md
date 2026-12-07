@@ -58,7 +58,7 @@ CLI 默认以当前目录为 vault。仓库内的 `.demo-vault/` 可直接试用
 | M5 | **完成** | 可选语义检索、`chunk`/`vec0`、RRF 融合 |
 | M6 | **完成** | 图上下文、变更时间线、Agent 工具面与 MCP 适配 |
 | 插件 | **完成** | DSH Host bundle：启动召回、轮次/压缩前检查点、“记住…”捕获 |
-| — | 里程碑全部完成 | 209 个 Python 测试 + 15 个插件测试 |
+| — | 里程碑全部完成 | 209 个 Python 测试 + 22 个插件测试 |
 
 ## 三面依赖的成本实测
 
@@ -273,6 +273,10 @@ plugin-manager 的 `install_bundle` 指向该绝对目录。默认 vault 是
 ```bash
 node --test "plugin/test/*.test.mjs"
 ```
+
+`plugin/test/acceptance.test.mjs` 是安装后的验收矩阵：CLI 的读写改移删、时态与过滤器、删掉
+`.memory/` 后重建、`doctor --verify`、`watch --once` 收敛、设置页桥面（含校验和冲突拒绝）、
+以及四个 Host 触发点（启动简报、轮次检查点、压缩快照、“记住…”捕获）。
 
 ## 运行测试
 
