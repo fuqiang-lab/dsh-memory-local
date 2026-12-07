@@ -134,6 +134,25 @@ def test_search_json_is_machine_readable(tmp_path: Path, capsys):
     assert payload[0]["valid_time"] == "valid [2026-01-01,)"
 
 
+def test_context_relation_types_narrows_the_walk(tmp_path: Path, capsys):
+    vault = str(tmp_path)
+    run(["--vault", vault, "write", "a.md", "--title", "A", "--content",
+         "- depends_on [[B]]\n- [note] see [[C]]\n"])
+    run(["--vault", vault, "write", "b.md", "--title", "B", "--content", "# B\n"])
+    run(["--vault", vault, "write", "c.md", "--title", "C", "--content", "# C\n"])
+    capsys.readouterr()
+
+    assert run(["--vault", vault, "context", "a", "--json"]) == 0
+    unfiltered = json.loads(capsys.readouterr().out)
+    assert sorted(item["title"] for item in unfiltered["related"]) == ["B", "C"]
+
+    assert run(["--vault", vault, "context", "a", "--relation-types", "depends_on",
+                "--json"]) == 0
+    filtered = json.loads(capsys.readouterr().out)
+    assert [item["title"] for item in filtered["related"]] == ["B"]
+    assert filtered["relation_types"] == ["depends_on"]
+
+
 def test_a_malformed_temporal_filter_is_refused(tmp_path: Path, capsys):
     code = run(["--vault", str(tmp_path), "search", "x", "--valid-at", "not-a-date"])
     assert code == 2

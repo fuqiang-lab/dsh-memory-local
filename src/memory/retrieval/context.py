@@ -12,6 +12,13 @@ charge two levels per hop, so a `depth` of 3 silently means 1.5 hops. Here a rel
 already holds both endpoints, so depth counts what a reader expects it to count. This is
 the one place where the simpler schema changes observable behaviour, and it changes it for
 the better.
+
+**A filtered edge is invisible, not merely hidden.** Two kinds of edge share one table: the
+type the author wrote, and the `links_to` the parser infers from any `[[X]]` in prose.
+Callers that want only claimed semantics pass `relation_types`, and the excluded edges are
+dropped before the walk sees them -- so they consume no hop and lead nowhere. Filtering
+after the walk instead would let a discarded edge stop traversal dead and report a smaller
+graph than the one asked for.
 """
 
 from __future__ import annotations
@@ -20,6 +27,7 @@ import json
 import sqlite3
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Any, Iterable
 
 from memory.vault import resolve_note
 
@@ -102,6 +110,28 @@ def _incoming(connection: sqlite3.Connection, entity_id: int) -> list[sqlite3.Ro
     ).fetchall()
 
 
+def _wanted_type(
+    relation_type: Any, wanted: frozenset[str] | None
+) -> bool:
+    """True when an edge survives the caller's relation-type filter.
+
+    Compared case-insensitively because a relation type is author-typed text, not an enum:
+    ``Depends_On`` and ``depends_on`` are one intention and should not silently diverge.
+    """
+    if wanted is None:
+        return True
+    return str(relation_type).casefold() in wanted
+
+
+def _normalized_types(relation_types: Iterable[str] | None) -> frozenset[str] | None:
+    """Fold the caller's filter once. An empty filter means no filter, not no edges."""
+    if relation_types is None:
+        return None
+    cleaned = {str(value).strip().casefold() for value in relation_types}
+    cleaned.discard("")
+    return frozenset(cleaned) if cleaned else None
+
+
 def build_context(
     connection: sqlite3.Connection,
     vault_root: Path,
@@ -111,10 +141,13 @@ def build_context(
     since: str | None = None,
     max_related: int = 10,
     include_observations: bool = True,
+    relation_types: Iterable[str] | None = None,
 ) -> dict:
     """Gather a note, the statements it owns, and the notes it connects to."""
     if depth < 0 or depth > MAX_DEPTH:
         raise ValueError(f"depth must be between 0 and {MAX_DEPTH}")
+
+    wanted = _normalized_types(relation_types)
 
     row = resolve_note(connection, identifier)
     if row is None:
@@ -142,6 +175,8 @@ def build_context(
             if level >= depth:
                 continue
             for neighbour in _outgoing(connection, entity_id):
+                if not _wanted_type(neighbour["relation_type"], wanted):
+                    continue
                 if neighbour["other_id"] is None:
                     key = (entity_id, neighbour["relation_type"], neighbour["to_name"])
                     if key not in seen_dangling:
@@ -173,6 +208,8 @@ def build_context(
                 next_frontier.append((candidate, level + 1))
 
             for neighbour in _incoming(connection, entity_id):
+                if not _wanted_type(neighbour["relation_type"], wanted):
+                    continue
                 candidate, direction = int(neighbour["other_id"]), "in"
                 if candidate in visited:
                     continue
@@ -202,4 +239,7 @@ def build_context(
         else [],
         "related": [asdict(item) for item in related[:max_related]],
         "dangling": [asdict(item) for item in dangling],
+        # Reported so an empty graph can be read correctly: no edges of these types exist,
+        # as opposed to no edges at all.
+        "relation_types": sorted(wanted) if wanted is not None else None,
     }

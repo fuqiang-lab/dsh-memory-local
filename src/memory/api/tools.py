@@ -305,6 +305,7 @@ def note_context(
     depth: int = 1,
     since: str | None = None,
     max_related: int = 10,
+    relation_types: list[str] | None = None,
 ) -> dict[str, Any]:
     if depth < 0 or depth > MAX_DEPTH:
         raise ValueError(f"depth must be between 0 and {MAX_DEPTH}")
@@ -318,6 +319,7 @@ def note_context(
             depth=depth,
             since=parse_since(since),
             max_related=max_related,
+            relation_types=relation_types,
         )
     finally:
         connection.close()

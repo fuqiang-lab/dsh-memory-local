@@ -172,12 +172,21 @@ def build_server(vault_root: Path) -> Any:
 
     @server.tool(annotations={"readOnlyHint": True})
     def note_context(
-        identifier: str, depth: int = 1, since: str | None = None, max_related: int = 10
+        identifier: str,
+        depth: int = 1,
+        since: str | None = None,
+        max_related: int = 10,
+        relation_types: list[str] | None = None,
     ) -> dict[str, Any]:
         """Follow the graph from a note: what it points at, and what points at it."""
         return guarded(
             lambda: tools.note_context(
-                root, identifier, depth=depth, since=since, max_related=max_related
+                root,
+                identifier,
+                depth=depth,
+                since=since,
+                max_related=max_related,
+                relation_types=relation_types,
             )
         )
 

@@ -366,6 +366,7 @@ def command_context(args: argparse.Namespace) -> int:
             depth=args.depth,
             since=parse_since(args.since),
             max_related=args.max_related,
+            relation_types=_split(args.relation_types),
         )
     finally:
         connection.close()
@@ -494,6 +495,10 @@ def build_parser() -> argparse.ArgumentParser:
     context.add_argument("--depth", type=int, default=1, help=f"hops to follow (0-{MAX_DEPTH})")
     context.add_argument("--since", help="only related notes changed this recently")
     context.add_argument("--max-related", type=int, default=10)
+    context.add_argument(
+        "--relation-types",
+        help="comma-separated relation types to follow; excludes inferred links_to",
+    )
     context.add_argument("--json", action="store_true")
     context.set_defaults(handler=command_context)
 

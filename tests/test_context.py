@@ -179,6 +179,92 @@ def test_since_filters_related_notes(vault, connection):
     ] == []
 
 
+# --- the relation-type filter ----------------------------------------------------
+
+
+@pytest.fixture
+def two_kinds_of_edge(vault, connection) -> Path:
+    """One note claiming a typed edge and mentioning another note in prose."""
+    build(
+        vault,
+        {
+            "a.md": "---\ntitle: A\n---\n- depends_on [[B]]\n- [note] see [[C]] for context\n",
+            "b.md": "---\ntitle: B\n---\n- depends_on [[D]]\n",
+            "c.md": "---\ntitle: C\n---\nbody\n",
+            "d.md": "---\ntitle: D\n---\nbody\n",
+        },
+    )
+    reindex_vault(connection, vault)
+    return vault
+
+
+def test_without_a_filter_both_kinds_of_edge_are_followed(two_kinds_of_edge, connection):
+    payload = build_context(connection, two_kinds_of_edge, "a")
+    assert sorted(item["relation_type"] for item in payload["related"]) == [
+        "depends_on",
+        "links_to",
+    ]
+    assert payload["relation_types"] is None
+
+
+def test_the_filter_keeps_claimed_edges_and_drops_inferred_ones(
+    two_kinds_of_edge, connection
+):
+    payload = build_context(
+        connection, two_kinds_of_edge, "a", relation_types=["depends_on"]
+    )
+    assert [(item["title"], item["relation_type"]) for item in payload["related"]] == [
+        ("B", "depends_on")
+    ]
+    assert payload["relation_types"] == ["depends_on"]
+
+
+def test_no_walk_happens_through_a_filtered_edge(vault, connection):
+    """C is only reachable through the discarded `links_to`, so it must stay out."""
+    build(
+        vault,
+        {
+            "a.md": "---\ntitle: A\n---\n- [note] see [[B]]\n",
+            "b.md": "---\ntitle: B\n---\n- depends_on [[C]]\n",
+            "c.md": "---\ntitle: C\n---\nbody\n",
+        },
+    )
+    reindex_vault(connection, vault)
+
+    assert [item["title"] for item in build_context(connection, vault, "a", depth=3)["related"]] == [
+        "B",
+        "C",
+    ]
+    assert (
+        build_context(connection, vault, "a", depth=3, relation_types=["depends_on"])[
+            "related"
+        ]
+        == []
+    )
+
+
+def test_the_filter_is_case_insensitive_and_ignores_blanks(two_kinds_of_edge, connection):
+    payload = build_context(
+        connection, two_kinds_of_edge, "a", relation_types=[" Depends_On ", ""]
+    )
+    assert [item["title"] for item in payload["related"]] == ["B"]
+
+
+def test_a_filtered_dangling_edge_is_not_reported(vault, connection):
+    build(
+        vault,
+        {
+            "a.md": "---\ntitle: A\n---\n- relates_to [[Not Written Yet]]\n",
+        },
+    )
+    reindex_vault(connection, vault)
+
+    assert len(build_context(connection, vault, "a")["dangling"]) == 1
+    assert build_context(connection, vault, "a", relation_types=["depends_on"])[
+        "dangling"
+    ] == []
+
+
 # --- timeline --------------------------------------------------------------------
 
 

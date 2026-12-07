@@ -358,6 +358,8 @@ query ──┬──► FTS 腿 ─────────┐
 
 **方向也是双向的。** 出边说这篇指向谁，入边说谁指向这篇——决策笔记靠入边才能浮出依赖它的工作，所以每项结果带 `direction`（`out` / `in`）。方向只影响报告，不影响计数：出边和入边都只消耗一层。未解析的边不进 `related`，单独进 `dangling`。
 
+**两种边同表，但可以只要一种。** 作者写的 `- depends_on [[X]]` 和解析器从散文里任何 `[[X]]` 推断出的 `links_to` 进同一张表。`relation_types` 过滤让"只沿声称的语义遍历"成为可选：被排除的边在遍历之前就被丢弃，所以既不消耗一跳，也不能作为通路走到更远的笔记——遍历之后再筛会让被丢弃的边把路堵死，报出一张比请求更小的图。空集合等于不过滤，比较大小写无关。响应里回显 `relation_types`，让空图能读对：是"没有这些类型的边"，不是"根本没有边"。
+
 ---
 
 ## 9. MCP 工具面
@@ -368,7 +370,7 @@ query ──┬──► FTS 腿 ─────────┐
 | `mem_read` | 读取笔记，返回正文与 checksum |
 | `mem_edit` | 按 section 局部替换 |
 | `mem_search` | FTS / 向量 / 融合 + 过滤 + 时态 + 分页 |
-| `mem_context` | 从 identifier 沿关系扩展（depth、since） |
+| `mem_context` | 从 identifier 沿关系扩展（depth、since、relation_types） |
 | `mem_recent` | 按 change_log 的时间线 |
 | `mem_move` | 改路径，保 external_id，按策略处理 permalink |
 | `mem_delete` | 删除；入边保留为未解析 |
