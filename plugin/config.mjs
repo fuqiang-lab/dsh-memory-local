@@ -37,6 +37,16 @@ const DEFAULTS = Object.freeze({
   briefingMaxChars: 6000,
   checkpointOnTurnEnd: true,
   checkpointOnCompaction: true,
+  // A consolidation answer is a few hundred lines at most; the default provider budget can be
+  // smaller than that, and a truncated section is worse than a failed call.
+  archiveMaxTokens: 16000,
+  archiveIdleMs: 300000,
+  archiveMaxTurns: 8,
+  archiveTimeoutMs: 180000,
+  // `'auto'` means "journal when a sidecar model has been chosen". An unset toggle that means
+  // "off" is how a user ends up with a configured model and an empty project directory, with
+  // nothing on screen saying why.
+  archiveEnabled: 'auto',
   captureOnRemember: true,
   checkpointDir: 'sessions',
   captureDir: 'captures',
@@ -70,6 +80,21 @@ function asPositiveInteger(value, fallback, { min = 1, max = Number.MAX_SAFE_INT
 function asString(value, fallback = '') {
   if (value === undefined || value === null) return fallback
   return String(value)
+}
+
+/**
+ * The archive toggle is deliberately three-valued.
+ *
+ * `true` and `false` are instructions; unset means "follow the recorded sidecar model", because
+ * a user who has just chosen the model has already answered the question this flag asks.
+ */
+function resolveArchiveToggle(value) {
+  if (value === undefined || value === null) return 'auto'
+  if (typeof value === 'boolean') return value
+  const normalized = String(value).trim().toLowerCase()
+  if (['1', 'true', 'yes', 'on'].includes(normalized)) return true
+  if (['0', 'false', 'no', 'off'].includes(normalized)) return false
+  return 'auto'
 }
 
 function asStringList(value, fallback) {
@@ -198,6 +223,24 @@ export function resolveConfig(raw = {}, environment = process.env) {
     }),
     checkpointOnTurnEnd: asBoolean(config.checkpointOnTurnEnd, DEFAULTS.checkpointOnTurnEnd),
     checkpointOnCompaction: asBoolean(config.checkpointOnCompaction, DEFAULTS.checkpointOnCompaction),
+    // `true`/`false` are explicit; `'auto'` means "journal once a sidecar model is recorded".
+    archiveEnabled: resolveArchiveToggle(config.archiveEnabled),
+    archiveMaxTokens: asPositiveInteger(config.archiveMaxTokens, DEFAULTS.archiveMaxTokens, {
+      min: 500,
+      max: 200000,
+    }),
+    archiveIdleMs: asPositiveInteger(config.archiveIdleMs, DEFAULTS.archiveIdleMs, {
+      min: 1000,
+      max: 3600000,
+    }),
+    archiveMaxTurns: asPositiveInteger(config.archiveMaxTurns, DEFAULTS.archiveMaxTurns, {
+      min: 1,
+      max: 100,
+    }),
+    archiveTimeoutMs: asPositiveInteger(config.archiveTimeoutMs, DEFAULTS.archiveTimeoutMs, {
+      min: 5000,
+      max: 900000,
+    }),
     captureOnRemember: asBoolean(config.captureOnRemember, DEFAULTS.captureOnRemember),
     checkpointDir: safeDirectory(config.checkpointDir, DEFAULTS.checkpointDir),
     captureDir: safeDirectory(config.captureDir, DEFAULTS.captureDir),

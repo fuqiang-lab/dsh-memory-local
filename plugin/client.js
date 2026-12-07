@@ -24,21 +24,17 @@ window.__ModuleLoader__.load({
       tabGraph: '图谱',
       tabProfile: '用户画像',
       tabInstructions: '自定义指令',
+      tabModel: '侧写模型',
       vault: '记忆库',
       notes: '笔记',
       observations: '观察',
       relations: '关系',
       unresolved: '未解析链接',
       loading: '加载中…',
-      refresh: '刷新',
-      indexRefresh: '刷新索引',
-      indexRefreshed: '索引已刷新。',
       search: '搜索',
       searchPlaceholder: '按标题、路径或正文筛选记忆…',
-      newMemory: '新建记忆',
       emptyMemories: '没有找到记忆。',
       path: '路径',
-      pathPlaceholder: 'notes/example.md',
       body: '正文',
       save: '保存',
       saving: '保存中…',
@@ -57,7 +53,7 @@ window.__ModuleLoader__.load({
       graphTitle: '记忆图谱',
       graphHint: '节点是笔记，连线是显式关系。点击节点查看详情；刷新会先重索引再重绘。',
       graphEmpty: '记忆库里还没有可以绘制的笔记。',
-      graphRefresh: '刷新图谱',
+      graphRefresh: '刷新索引并重绘',
       graphRefreshed: '图谱已刷新。',
       graphTruncated: '节点过多，图谱只显示最近更新的部分。',
       graphNodes: '节点',
@@ -72,6 +68,44 @@ window.__ModuleLoader__.load({
       reload: '重新加载',
       reloaded: '已重新加载。',
       instructionsSaved: '自定义指令已保存，并已注入系统提示词。',
+      modelTitle: '侧写模型',
+      modelHint: '会话结束后，由这个模型把本次会话综合成项目记忆（.agents/memory/）。它与会话本身使用的模型相互独立：压缩之后会话模型看不到早段对话，而侧写模型读得到。',
+      modelNone: '不使用（不生成项目记忆）',
+      modelCustom: '自定义模型…',
+      modelCustomHint: '有两种调用方式：填「提供商 ID」走 DSH 已注册的适配器（凭证由 DSH 管理）；或填「接口地址 + API Key」直接走 OpenAI 兼容接口。模型 ID 可以是 DSH 目录里没有的。',
+      modelProvider: '提供商（provider ID）',
+      modelModel: '模型 ID',
+      modelBaseUrl: '接口地址（可选，OpenAI 兼容）',
+      modelApiKey: 'API Key（可选）',
+      modelApiKeyHint: '留空表示不修改已保存的 key。key 只写入 .memory/plugin.json，不会回传页面。',
+      modelApiKeySaved: '已保存（末四位',
+      modelKeyEnvHint: '也可以填 $环境变量名，调用时从环境变量读取，避免明文落盘。',
+      modelNeedsRoute: '自定义模型至少要给出「提供商 ID」或「接口地址」之一，否则没有可调用的路由。',
+      modelUnavailable: '当前运行环境没有挂载 DSH 的模型服务（llm），因此无法列出可选模型。可以手写提供商与模型 ID 保存。',
+      modelEmpty: 'DSH 已注册的提供商没有公布任何模型。可以在下面选“自定义模型…”手写。',
+      modelProviderError: '该提供商无法列出模型',
+      modelSaved: '侧写模型已保存。',
+      modelCleared: '已清除侧写模型。',
+      modelSelected: '当前选择',
+      modelNotChosen: '尚未选择',
+      archiveStateOn: '归档：已启用（插件配置 archiveEnabled: true）',
+      archiveStateOff: '归档：已停用（插件配置 archiveEnabled: false）',
+      archiveStateAutoOn: '归档：已启用（自动：已选侧写模型）',
+      archiveStateAutoOff: '归档：未启用 —— 选一个侧写模型即可启用；或把插件配置的 archiveEnabled 设为 true',
+      mergeTitle: '立即合并',
+      mergeHint: '填项目目录后点「扫描会话」：有待合并轮次的会话会列在最前，已合并的会话也列出来，方便重做一次。这条路径在 DSH 内部调用模型，不需要在这里填 key。',
+      mergeProject: '项目目录，例如 C:\\Users\\me\\work\\demo',
+      mergeScan: '扫描会话',
+      mergeEmpty: '这个项目还没有任何归档或待合并的会话。',
+      mergeRun: '合并',
+      mergeRunning: '合并中…',
+      mergeDone: '合并完成。',
+      mergeNothing: '没有需要合并的内容。',
+      mergeMerged: '已合并',
+      mergeRedo: '重新合并',
+      mergeSummary: '会话',
+      mergePendingCount: '待合并',
+      mergePendingRow: '待合并',
       error: '操作失败',
       pathRequired: '请填写记忆路径。',
       protectedFile: 'user.md 与 instructions.md 由各自的标签页管理。',
@@ -79,7 +113,6 @@ window.__ModuleLoader__.load({
       profileExists: '已存在',
       profileMissing: '尚未创建',
       noSelection: '未选择记忆',
-      created: '已创建。',
       edited: '已更新。',
       deleted: '已删除。',
       graphLoadFailed: '图谱加载失败。',
@@ -93,21 +126,17 @@ window.__ModuleLoader__.load({
       tabGraph: 'Graph',
       tabProfile: 'Profile',
       tabInstructions: 'Instructions',
+      tabModel: 'Sidecar model',
       vault: 'Vault',
       notes: 'notes',
       observations: 'observations',
       relations: 'relations',
       unresolved: 'unresolved links',
       loading: 'Loading…',
-      refresh: 'Refresh',
-      indexRefresh: 'Refresh index',
-      indexRefreshed: 'Index refreshed.',
       search: 'Search',
       searchPlaceholder: 'Filter memories by title, path, or body…',
-      newMemory: 'New memory',
       emptyMemories: 'No memories found.',
       path: 'Path',
-      pathPlaceholder: 'notes/example.md',
       body: 'Body',
       save: 'Save',
       saving: 'Saving…',
@@ -126,7 +155,7 @@ window.__ModuleLoader__.load({
       graphTitle: 'Memory graph',
       graphHint: 'Nodes are notes and lines are explicit relations. Click a node for details; refresh reindexes before redrawing.',
       graphEmpty: 'There are no notes to draw yet.',
-      graphRefresh: 'Refresh graph',
+      graphRefresh: 'Refresh index and redraw',
       graphRefreshed: 'Graph refreshed.',
       graphTruncated: 'Too many nodes; the graph shows the most recently updated subset.',
       graphNodes: 'Nodes',
@@ -141,6 +170,44 @@ window.__ModuleLoader__.load({
       reload: 'Reload',
       reloaded: 'Reloaded.',
       instructionsSaved: 'Instructions saved and injected into the system prompt.',
+      modelTitle: 'Sidecar model',
+      modelHint: 'After a session ends, this model consolidates it into the project memory under .agents/memory/. It is deliberately not the session model: after compaction the session model cannot see the early turns, and the sidecar reads them.',
+      modelNone: 'None (do not write project memory)',
+      modelCustom: 'Custom model…',
+      modelCustomHint: 'Two ways to call: name a provider id and DSH routes through its registered adapter (DSH owns the credential); or give a base URL plus API key and the call goes straight to an OpenAI-compatible endpoint. The model id may be absent from the DSH catalog.',
+      modelProvider: 'Provider id',
+      modelModel: 'Model id',
+      modelBaseUrl: 'Base URL (optional, OpenAI-compatible)',
+      modelApiKey: 'API key (optional)',
+      modelApiKeyHint: 'Leave empty to keep the stored key. The key is written only to .memory/plugin.json and is never sent back to this page.',
+      modelApiKeySaved: 'Stored (ends with',
+      modelKeyEnvHint: 'A value of the form $ENV_NAME is read from the environment at call time instead of being stored in plain text.',
+      modelNeedsRoute: 'A custom model needs either a provider id or a base URL; without one there is no route to call.',
+      modelUnavailable: 'This composition mounts no DSH model service (llm), so no catalog can be listed. Type a provider and model id to save one anyway.',
+      modelEmpty: 'No registered provider advertised a model. Choose “Custom model…” and type one.',
+      modelProviderError: 'this provider could not list its models',
+      modelSaved: 'Sidecar model saved.',
+      modelCleared: 'Sidecar model cleared.',
+      modelSelected: 'Current choice',
+      modelNotChosen: 'Not chosen yet',
+      archiveStateOn: 'Archive: on (config archiveEnabled: true)',
+      archiveStateOff: 'Archive: off (config archiveEnabled: false)',
+      archiveStateAutoOn: 'Archive: on (automatic — a sidecar model is chosen)',
+      archiveStateAutoOff: 'Archive: off — choose a sidecar model to turn it on, or set the plugin config archiveEnabled to true',
+      mergeTitle: 'Merge now',
+      mergeHint: 'Give a project directory and press Scan. Sessions with waiting turns come first; already-merged sessions are listed too, so one can be redone. The model is called inside DSH, so no key is needed here.',
+      mergeProject: 'Project directory, e.g. C:\\Users\\me\\work\\demo',
+      mergeScan: 'Scan sessions',
+      mergeEmpty: 'This project has no archived or pending sessions yet.',
+      mergeRun: 'Merge',
+      mergeRunning: 'Merging…',
+      mergeDone: 'Merged.',
+      mergeNothing: 'Nothing to merge.',
+      mergeMerged: 'merged',
+      mergeRedo: 'Merge again',
+      mergeSummary: 'sessions',
+      mergePendingCount: 'waiting',
+      mergePendingRow: 'waiting',
       error: 'Operation failed',
       pathRequired: 'Enter a memory path.',
       protectedFile: 'user.md and instructions.md are managed by their own tabs.',
@@ -148,7 +215,6 @@ window.__ModuleLoader__.load({
       profileExists: 'Present',
       profileMissing: 'Not created yet',
       noSelection: 'No memory selected',
-      created: 'Created.',
       edited: 'Updated.',
       deleted: 'Deleted.',
       graphLoadFailed: 'Graph failed to load.',
@@ -185,6 +251,10 @@ window.__ModuleLoader__.load({
       .dml-actions { display:flex; gap:8px; flex-wrap:wrap; }
       .dml-textarea { width:100%; box-sizing:border-box; min-height:280px; resize:vertical; border:0.5px solid var(--dsw-alias-border-l2); border-radius:6px; padding:9px; background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); font:12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
       .dml-panel .dml-textarea { min-height:300px; }
+      /* A single-line control inside the column-flex panel must not take the panel's free
+         height: a flex basis of 220px is a width in a row and a height in a column. */
+      select.dml-input { flex:0 0 auto; height:32px; }
+      input.dml-input[type="password"] { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
       .dml-dialog { width:min(720px, calc(100vw - 48px)); max-height:min(82vh, 760px); padding:0; border:0.5px solid var(--dsw-alias-border-l2); border-radius:12px; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); font:inherit; box-shadow:var(--dsw-elevation-prominent, 0 12px 40px rgba(0,0,0,.28)); overflow:hidden; }
       .dml-dialog::backdrop { background:var(--dsw-alias-bg-mask-1, rgba(0,0,0,.36)); }
       .dml-dialog-inner { display:flex; flex-direction:column; gap:12px; padding:16px; max-height:min(82vh, 760px); overflow:auto; box-sizing:border-box; }
@@ -248,6 +318,10 @@ window.__ModuleLoader__.load({
         descriptor('saveProfile', ['content', 'expectedChecksum']),
         descriptor('instructions', []),
         descriptor('saveInstructions', ['content', 'expectedChecksum']),
+        descriptor('archiveModel', []),
+        descriptor('saveArchiveModel', ['provider', 'model', 'custom', 'baseUrl', 'apiKey']),
+        descriptor('archivePending', ['project']),
+        descriptor('archiveRun', ['project', 'sessionId', 'day', 'force']),
         descriptor('refresh', ['limit']),
         descriptor('reload', []),
       ],
@@ -272,6 +346,31 @@ window.__ModuleLoader__.load({
     function truncate(value, limit) {
       const text = String(value ?? '')
       return text.length <= limit ? text : `${text.slice(0, Math.max(0, limit - 1))}…`
+    }
+
+    /** Sessions with waiting turns first: that is what "scan" is usually asking about. */
+    function sortArchiveRows(rows) {
+      return [...rows].sort((left, right) => {
+        const waiting = Number(right.pending) - Number(left.pending)
+        if (waiting !== 0) return waiting
+        return String(right.day ?? '').localeCompare(String(left.day ?? ''))
+      })
+    }
+
+    function archiveWaitingCount(rows) {
+      return rows.filter(row => Number(row.pending) > 0).length
+    }
+
+    /**
+     * One row's status, said plainly.
+     *
+     * The list deliberately includes sessions that are already merged (that is how a bad merge
+     * gets redone), so the row has to say which it is -- otherwise "listed" reads as "waiting".
+     */
+    function archiveRowLabel(row, t) {
+      const pending = Number(row.pending) || 0
+      if (pending > 0) return `${t('mergePendingRow')} ${pending}`
+      return t('mergeMerged')
     }
 
     function nodeColor(type) {
@@ -379,6 +478,12 @@ window.__ModuleLoader__.load({
       const [profileLoaded, setProfileLoaded] = useState(false)
       const [instructions, setInstructions] = useState({ content: '', checksum: null, exists: false })
       const [instructionsLoaded, setInstructionsLoaded] = useState(false)
+      const [archiveModel, setArchiveModel] = useState(null)
+      const [archiveModelLoaded, setArchiveModelLoaded] = useState(false)
+      const [modelDraft, setModelDraft] = useState(null)
+      const [mergeProject, setMergeProject] = useState('')
+      const [pendingSessions, setPendingSessions] = useState(null)
+      const [mergeResult, setMergeResult] = useState(null)
       const listToken = useRef(0)
 
       const perform = useCallback(async (operation, success) => {
@@ -431,7 +536,6 @@ window.__ModuleLoader__.load({
           identifier: value.file_path,
           content: value.body || '',
           checksum: value.checksum || null,
-          mode: 'edit',
         })
         setDialogOpen(true)
       }, [api, perform])
@@ -443,15 +547,6 @@ window.__ModuleLoader__.load({
         setConfirmDelete(false)
       }, [])
 
-      const startNewMemory = useCallback(() => {
-        setSelected(null)
-        setConfirmDelete(false)
-        setError('')
-        setNotice('')
-        setDraft({ identifier: 'notes/', content: '# ', checksum: null, mode: 'create' })
-        setDialogOpen(true)
-      }, [])
-
       const saveDraft = useCallback(async () => {
         if (!draft) return
         const identifier = draft.identifier.trim()
@@ -461,7 +556,7 @@ window.__ModuleLoader__.load({
         }
         const result = await perform(
           () => callRemote(api, 'saveMemory', identifier, draft.content, draft.checksum),
-          draft.mode === 'create' ? t('created') : t('edited'),
+          t('edited'),
         )
         if (!result) return
         await loadList(query)
@@ -470,7 +565,7 @@ window.__ModuleLoader__.load({
       }, [api, closeDialog, draft, loadList, loadOverview, perform, query, t])
 
       const deleteDraft = useCallback(async () => {
-        if (!draft || draft.mode === 'create') return
+        if (!draft) return
         if (!confirmDelete) {
           setConfirmDelete(true)
           return
@@ -481,13 +576,6 @@ window.__ModuleLoader__.load({
         await loadList(query)
         await loadOverview()
       }, [api, closeDialog, confirmDelete, draft, loadList, loadOverview, perform, query, t])
-
-      const refreshIndex = useCallback(async () => {
-        const value = await perform(() => callRemote(api, 'refresh', 180), t('indexRefreshed'))
-        if (!value) return
-        if (value.overview) setOverview(value.overview)
-        await loadList(query)
-      }, [api, loadList, perform, query, t])
 
       const loadGraph = useCallback(async () => {
         const value = await perform(() => callRemote(api, 'graph', 180))
@@ -545,16 +633,87 @@ window.__ModuleLoader__.load({
         setInstructionsLoaded(true)
       }, [api, perform, t])
 
+      const loadArchiveModel = useCallback(async () => {
+        const value = await perform(() => callRemote(api, 'archiveModel'))
+        if (!value) return
+        setArchiveModel({
+          available: value.available === true,
+          selection: value.selection ?? null,
+          options: Array.isArray(value.options) ? value.options : [],
+          errors: Array.isArray(value.errors) ? value.errors : [],
+        })
+        setArchiveModelLoaded(true)
+        const selection = value.selection
+        if (!selection) setModelDraft({ mode: 'custom' })
+        else if (selection.custom) {
+          setModelDraft({
+            mode: 'custom',
+            provider: selection.provider,
+            model: selection.model,
+            baseUrl: selection.base_url ?? '',
+            apiKey: '',
+          })
+        } else setModelDraft({ mode: 'catalog', provider: selection.provider, model: selection.model })
+      }, [api, perform])
+
+      const saveArchiveModel = useCallback(async () => {
+        if (!modelDraft) return
+        const empty = modelDraft.mode === 'none'
+        const result = await perform(
+          () => callRemote(
+            api,
+            'saveArchiveModel',
+            empty ? '' : String(modelDraft.provider ?? ''),
+            empty ? '' : String(modelDraft.model ?? ''),
+            modelDraft.mode === 'custom',
+            empty ? '' : String(modelDraft.baseUrl ?? ''),
+            empty ? '' : String(modelDraft.apiKey ?? ''),
+          ),
+          empty ? t('modelCleared') : t('modelSaved'),
+        )
+        if (result === undefined) return
+        await loadArchiveModel()
+      }, [api, loadArchiveModel, modelDraft, perform, t])
+
+      const scanPending = useCallback(async () => {
+        const value = await perform(() => callRemote(api, 'archivePending', String(mergeProject ?? '').trim()))
+        setPendingSessions(value && Array.isArray(value.sessions) ? value.sessions : [])
+      }, [api, mergeProject, perform])
+
+      const mergeSession = useCallback(async row => {
+        setMergeResult(null)
+        const directory = String(mergeProject ?? '').trim()
+        const force = Number(row.pending) === 0
+        const result = await perform(
+          () => callRemote(api, 'archiveRun', directory, row.session_id, row.day, force),
+        )
+        if (result === undefined) return
+        if (result?.status === 'failed') setError(result.message)
+        else setNotice(result?.status === 'nothing-to-merge' ? t('mergeNothing') : t('mergeDone'))
+        setMergeResult(result)
+        await scanPending()
+      }, [api, mergeProject, perform, scanPending, t])
+
       useEffect(() => {
         void loadOverview()
         void loadList('')
       }, [loadOverview, loadList])
 
       useEffect(() => {
-        if (tab === 'graph' && graph === null) void loadGraph()
+        if (tab === 'graph') void loadGraph()
         if (tab === 'profile' && !profileLoaded) void loadProfile()
         if (tab === 'instructions' && !instructionsLoaded) void loadInstructions()
-      }, [graph, instructionsLoaded, loadGraph, loadInstructions, loadProfile, profileLoaded, tab])
+        if (tab === 'model' && !archiveModelLoaded) void loadArchiveModel()
+      }, [
+        archiveModelLoaded,
+        instructionsLoaded,
+        loadArchiveModel,
+        loadGraph,
+        loadInstructions,
+        loadProfile,
+        profileLoaded,
+        tab,
+      ])
 
       const layout = useMemo(() => layoutGraph(Array.isArray(graph?.nodes) ? graph.nodes : []), [graph])
       const degrees = useMemo(() => {
@@ -571,6 +730,7 @@ window.__ModuleLoader__.load({
         ['graph', 'tabGraph'],
         ['profile', 'tabProfile'],
         ['instructions', 'tabInstructions'],
+        ['model', 'tabModel'],
       ]
 
       const tabBar = h('div', { className: 'dml-tabs', role: 'tablist' }, tabs.map(([id, key]) =>
@@ -597,9 +757,6 @@ window.__ModuleLoader__.load({
             onKeyDown: event => { if (event.key === 'Enter') void loadList(query) },
           }),
           h('button', { type: 'button', className: 'dml-btn', disabled: busy, onClick: () => void loadList(query) }, t('search')),
-          h('button', { type: 'button', className: 'dml-btn', disabled: busy, onClick: () => { setQuery(''); void loadList('') } }, t('refresh')),
-          h('button', { type: 'button', className: 'dml-btn', disabled: busy, onClick: () => void refreshIndex() }, t('indexRefresh')),
-          h('button', { type: 'button', className: 'dml-btn', disabled: busy, onClick: startNewMemory }, t('newMemory')),
         ),
         h('div', { className: 'dml-meta' }, `${t('notes')}: ${total}`),
         h('div', { className: 'dml-list', role: 'list' },
@@ -623,7 +780,6 @@ window.__ModuleLoader__.load({
       const graphTab = h('div', { className: 'dml-page' },
         h('div', { className: 'dml-toolbar' },
           h('button', { type: 'button', className: 'dml-btn', disabled: busy, onClick: () => void refreshGraph() }, busy ? t('loading') : t('graphRefresh')),
-          h('button', { type: 'button', className: 'dml-btn', disabled: busy, onClick: () => void loadGraph() }, t('refresh')),
         ),
         h('p', { className: 'dml-hint' }, t('graphHint')),
         graph === null
@@ -757,6 +913,179 @@ window.__ModuleLoader__.load({
         ),
       )
 
+      const modelTab = h('div', { className: 'dml-panel' },
+        h('h3', { className: 'dml-head' }, t('modelTitle')),
+        h('p', { className: 'dml-hint' }, t('modelHint')),
+        archiveModel === null
+          ? h('div', { className: 'dml-empty' }, t('loading'))
+          : h(React.Fragment, null,
+              h('div', { className: 'dml-meta' }, t({
+                on: 'archiveStateOn',
+                off: 'archiveStateOff',
+                'auto-on': 'archiveStateAutoOn',
+                'auto-off': 'archiveStateAutoOff',
+              }[archiveModel.archive_enabled?.mode] ?? 'archiveStateAutoOff')),
+              h('div', { className: 'dml-meta' },
+                `${t('modelSelected')}: ${archiveModel.selection
+                  ? [
+                      archiveModel.selection.provider || '—',
+                      archiveModel.selection.model,
+                      archiveModel.selection.base_url ? `@ ${archiveModel.selection.base_url}` : '',
+                    ].filter(Boolean).join(' · ')
+                  : t('modelNotChosen')}`,
+              ),
+              archiveModel.available === false
+                ? h('p', { className: 'dml-hint' }, t('modelUnavailable'))
+                : null,
+              h('select', {
+                className: 'dml-input',
+                value: modelDraft?.mode === 'catalog'
+                  ? `${modelDraft.provider}\u0000${modelDraft.model}`
+                  : (modelDraft?.mode === 'custom' ? '__custom__' : '__none__'),
+                'aria-label': t('modelTitle'),
+                onChange: event => {
+                  const value = event.target.value
+                  if (value === '__none__') {
+                    setModelDraft({ mode: 'none' })
+                    return
+                  }
+                  if (value === '__custom__') {
+                    setModelDraft({
+                      mode: 'custom',
+                      provider: modelDraft?.provider ?? '',
+                      model: modelDraft?.model ?? '',
+                    })
+                    return
+                  }
+                  const [provider, model] = value.split('\u0000')
+                  setModelDraft({ mode: 'catalog', provider, model })
+                },
+              },
+                h('option', { value: '__none__' }, t('modelNone')),
+                (archiveModel.options ?? []).map(option => h('option', {
+                  key: `${option.provider}\u0000${option.model}`,
+                  value: `${option.provider}\u0000${option.model}`,
+                }, `${option.provider_name} · ${option.name} (${option.model})`)),
+                h('option', { value: '__custom__' }, t('modelCustom')),
+              ),
+              archiveModel.available !== false && (archiveModel.options ?? []).length === 0
+                ? h('p', { className: 'dml-hint' }, t('modelEmpty'))
+                : null,
+              modelDraft?.mode === 'custom'
+                ? h('div', { className: 'dml-row' },
+                    h('input', {
+                      className: 'dml-input',
+                      value: modelDraft.provider ?? '',
+                      placeholder: t('modelProvider'),
+                      'aria-label': t('modelProvider'),
+                      onChange: event => setModelDraft({ ...modelDraft, provider: event.target.value }),
+                    }),
+                    h('input', {
+                      className: 'dml-input',
+                      value: modelDraft.model ?? '',
+                      placeholder: t('modelModel'),
+                      'aria-label': t('modelModel'),
+                      onChange: event => setModelDraft({ ...modelDraft, model: event.target.value }),
+                    }),
+                  )
+                : null,
+              modelDraft?.mode === 'custom'
+                ? h('div', { className: 'dml-row' },
+                    h('input', {
+                      className: 'dml-input',
+                      value: modelDraft.baseUrl ?? '',
+                      placeholder: t('modelBaseUrl'),
+                      'aria-label': t('modelBaseUrl'),
+                      spellCheck: false,
+                      onChange: event => setModelDraft({ ...modelDraft, baseUrl: event.target.value }),
+                    }),
+                    h('input', {
+                      type: 'password',
+                      className: 'dml-input',
+                      value: modelDraft.apiKey ?? '',
+                      placeholder: archiveModel.selection?.has_api_key
+                        ? `${t('modelApiKey')} — ${t('modelApiKeySaved')} ${archiveModel.selection.api_key_hint ?? '****'})`
+                        : t('modelApiKey'),
+                      'aria-label': t('modelApiKey'),
+                      autoComplete: 'off',
+                      onChange: event => setModelDraft({ ...modelDraft, apiKey: event.target.value }),
+                    }),
+                  )
+                : null,
+              modelDraft?.mode === 'custom'
+                ? h('p', { className: 'dml-hint' }, `${t('modelApiKeyHint')} ${t('modelKeyEnvHint')}`)
+                : null,
+              modelDraft?.mode === 'custom'
+                ? h('p', { className: 'dml-hint' }, t('modelCustomHint'))
+                : null,
+              (archiveModel.errors ?? []).length > 0
+                ? h('ul', { className: 'dml-meta' },
+                    archiveModel.errors.map((entry, index) => h('li', { key: `model-error-${index}` },
+                      `${entry.provider || 'llm'}: ${t('modelProviderError')} — ${entry.message}`,
+                    )),
+                  )
+                : null,
+              h('div', { className: 'dml-actions' },
+                h('button', {
+                  type: 'button',
+                  className: 'dml-btn',
+                  'data-primary': 'true',
+                  disabled: busy,
+                  onClick: () => void saveArchiveModel(),
+                }, busy ? t('saving') : t('save')),
+                h('button', {
+                  type: 'button',
+                  className: 'dml-btn',
+                  disabled: busy,
+                  onClick: () => void loadArchiveModel(),
+                }, t('reload')),
+              ),
+              h('h4', { className: 'dml-head' }, t('mergeTitle')),
+              h('p', { className: 'dml-hint' }, t('mergeHint')),
+              h('div', { className: 'dml-row' },
+                h('input', {
+                  className: 'dml-input',
+                  value: mergeProject,
+                  placeholder: t('mergeProject'),
+                  'aria-label': t('mergeProject'),
+                  onChange: event => setMergeProject(event.target.value),
+                }),
+                h('button', {
+                  type: 'button',
+                  className: 'dml-btn',
+                  disabled: busy || !String(mergeProject ?? '').trim(),
+                  onClick: () => void scanPending(),
+                }, t('mergeScan')),
+              ),
+              pendingSessions === null
+                ? null
+                : pendingSessions.length === 0
+                  ? h('div', { className: 'dml-empty' }, t('mergeEmpty'))
+                  : h(React.Fragment, null,
+                      h('div', { className: 'dml-meta' },
+                        `${t('mergeSummary')}: ${pendingSessions.length} · `
+                        + `${t('mergePendingCount')}: ${archiveWaitingCount(pendingSessions)}`),
+                      sortArchiveRows(pendingSessions).map(row => h(
+                        'div',
+                        { className: 'dml-row', key: `${row.session_id}:${row.day}` },
+                        h('span', { className: 'dml-meta' },
+                          `${archiveRowLabel(row, t)} · ${String(row.session_id).slice(0, 18)} · ${row.day ?? ''}`),
+                        h('button', {
+                          type: 'button',
+                          className: 'dml-btn',
+                          disabled: busy,
+                          onClick: () => void mergeSession(row),
+                        }, busy
+                          ? t('mergeRunning')
+                          : (Number(row.pending) > 0 ? t('mergeRun') : t('mergeRedo'))),
+                      )),
+                    ),
+              mergeResult
+                ? h('pre', { className: 'dml-meta' }, JSON.stringify(mergeResult, null, 2))
+                : null,
+            ),
+      )
+
       const dialog = dialogOpen && draft !== null ? h(MemoryDialog, {
         labelId: 'memory-local-dialog-title',
         onDismiss: closeDialog,
@@ -767,9 +1096,9 @@ window.__ModuleLoader__.load({
               h('h3', {
                 id: 'memory-local-dialog-title',
                 className: 'dml-dialog-title',
-              }, draft.mode === 'create' ? t('newMemory') : (selected?.title || draft.identifier)),
+              }, selected?.title || draft.identifier),
               h('div', { className: 'dml-meta' },
-                draft.mode === 'create' ? t('newMemory') : `${selected?.note_type || 'note'} · ${draft.identifier}`,
+                `${selected?.note_type || 'note'} · ${draft.identifier}`,
               ),
             ),
             h('button', {
@@ -779,16 +1108,6 @@ window.__ModuleLoader__.load({
               onClick: closeDialog,
             }, '×'),
           ),
-          draft.mode === 'create'
-            ? h('input', {
-                className: 'dml-pathinput',
-                value: draft.identifier,
-                placeholder: t('pathPlaceholder'),
-                'aria-label': t('path'),
-                autoFocus: true,
-                onChange: event => setDraft({ ...draft, identifier: event.target.value }),
-              })
-            : null,
           selected
             ? h('div', { className: 'dml-meta' },
                 `${t('checksum')}: ${selected.checksum ? selected.checksum.slice(0, 12) : '—'} · ${t('observationsCount')}: ${selected.observations?.length ?? 0} · ${t('relationsCount')}: ${selected.relations?.length ?? 0}`,
@@ -800,20 +1119,18 @@ window.__ModuleLoader__.load({
             value: draft.content,
             spellCheck: false,
             'aria-label': t('body'),
-            autoFocus: draft.mode === 'edit',
+            autoFocus: true,
             onChange: event => setDraft({ ...draft, content: event.target.value }),
           }),
           h('div', { className: 'dml-actions' },
             h('button', { type: 'button', className: 'dml-btn', 'data-primary': 'true', disabled: busy, onClick: () => void saveDraft() }, busy ? t('saving') : t('save')),
-            draft.mode === 'edit'
-              ? h('button', {
-                  type: 'button',
-                  className: 'dml-btn',
-                  'data-danger': 'true',
-                  disabled: busy,
-                  onClick: () => void deleteDraft(),
-                }, confirmDelete ? t('confirmDelete') : t('delete'))
-              : null,
+            h('button', {
+              type: 'button',
+              className: 'dml-btn',
+              'data-danger': 'true',
+              disabled: busy,
+              onClick: () => void deleteDraft(),
+            }, confirmDelete ? t('confirmDelete') : t('delete')),
             h('button', { type: 'button', className: 'dml-btn', disabled: busy, onClick: closeDialog }, t('cancel')),
           ),
         ),
@@ -835,6 +1152,7 @@ window.__ModuleLoader__.load({
         tab === 'graph' ? graphTab : null,
         tab === 'profile' ? profileTab : null,
         tab === 'instructions' ? instructionsTab : null,
+        tab === 'model' ? modelTab : null,
         dialog,
       )
     }

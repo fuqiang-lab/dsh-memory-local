@@ -321,9 +321,32 @@ test('recall, capture, and checkpoints behave through the bridge', async t => {
   const decisionSearch = await client.search({ query: '不是断言', items: 'observations' })
   const hits = JSON.stringify(decisionSearch)
   assert.match(hits, /captures\/remember-/u)
-  assert.match(hits, /\[ \[链接\] \]/u, 'a bracket pair is escaped so it cannot mint a relation')
+  assert.match(hits, /\[\[链接\]\]/u, 'a bracket pair an author wrote survives, so it can mint a relation')
   const decisionNotes = await client.search({ query: '不是断言', note_types: ['decision'] })
   assert.doesNotMatch(JSON.stringify(decisionNotes), /captures\/remember-/u)
+
+  // A link an author wrote in a 记住 message reaches the graph as an edge, not as a
+  // dead-end node: an isolated graph is what escaping every bracket pair produced.
+  const linkEvent = session.add('user/message', {
+    id: 'm-link',
+    role: 'user',
+    content: [{ type: 'text', text: '记住：缓存层的细节见 [[Cache Layer]]' }],
+    source: { kind: 'user' },
+  }, { surfaceOp: 'append' })
+  const linkPayload = buildRememberCapture({
+    session,
+    event: linkEvent,
+    cwd: 'D:/Coding/example',
+    config,
+  })
+  assert.ok(linkPayload, 'a 记住 message naming a note must produce a capture payload')
+  const linkCapture = await client.capture(linkPayload)
+  const related = await client.search({ query: 'Cache Layer', items: 'relations' })
+  assert.match(
+    JSON.stringify(related),
+    /captures\/remember-/u,
+    'the captured link must be indexed as a relation from the capture note',
+  )
 
   // checkpoint appends are ordered and idempotent per log position
   session.add('turn/start', { turn: 1 })

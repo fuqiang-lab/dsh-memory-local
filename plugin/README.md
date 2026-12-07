@@ -23,10 +23,11 @@ Open **Settings → Memory** in the Web UI. The page is registered in
 
 | Tab | What it does |
 |---|---|
-| Memories | Search and browse vault notes; clicking a note opens a separate modal dialog for reading and editing its Markdown body. **New memory** opens the same dialog in create mode (path + body), and delete uses two-step confirmation inside it. Edits use the note's checksum as an optimistic guard. |
-| Graph | Renders notes as nodes and explicit relations as edges. **Refresh graph** reindexes the vault first; a plain refresh only reloads the current graph. Clicking a node shows its path/type/updated time and can jump to the editor. |
+| Memories | Search and browse vault notes; clicking a note opens a separate modal dialog for reading and editing its Markdown body. Memories are only ever written by the agent or the archive pipeline, never created by hand here, and delete uses two-step confirmation inside the dialog. Edits use the note's checksum as an optimistic guard. |
+| Graph | Renders notes as nodes and explicit relations as edges. Entering the tab reloads the current graph; **Refresh index and redraw** reindexes the vault first. Clicking a node shows its path/type/updated time and can jump to the editor. |
 | Profile | Edits `user.md` at the vault root. The file is indexed as a normal note; when it exists, the system prompt gains a pointer telling the agent to read it for user information. |
 | Instructions | Edits `instructions.md` at the vault root. Its text is injected as one system-prompt section (`memory-local:instructions`, order 700, no interpolation) into every model request. Saving updates the live section immediately. |
+| Sidecar model | Chooses the model that consolidates sessions into `<project>/.agents/memory/`. The dropdown lists the models DSH has loaded, read from `ctx.llm.listProviders()`/`listModels()`; **Custom model…** takes a provider id (routes through DSH's registered adapter, DSH owns the credential) or a base URL plus API key (calls an OpenAI-compatible endpoint directly), and any model id. The key is stored in `.memory/plugin.json` and never sent back to the page — only `has_api_key` and the last four characters are. An empty key field means "keep the stored one". |
 
 Both files keep their frontmatter; the editor shows and saves only the Markdown
 body, so metadata survives edits. Clearing the instructions text removes the
@@ -43,6 +44,52 @@ Typert protocol from the running DSH installation, because a profile-installed
 bundle resolves DSH packages from the application archive rather than its own
 `node_modules`. If that package cannot be resolved (for example in a headless
 composition), the hooks keep working and only the settings page is absent.
+
+## Project archive
+
+Besides the vault, memory lands in the project itself, under
+`<project>/.agents/memory/`: `project.md` is a rolling digest of what the project has
+decided, and `yyyy-mm-dd.md` holds one `# <sessionId>` section per conversation, one file
+per day. These files are written for a reader that has none of this tooling -- a different
+agent, on a different machine, after the vault is gone -- so they are plain Markdown and are
+never indexed or recalled by this plugin. Design notes: `DESIGN.md` §14.
+
+Three bridge commands serve it, and they are the only ones that take no `--vault`:
+
+| Command | Purpose |
+|---|---|
+| `archive-append` | Journal one turn as `.pending.jsonl`, model-free, before anything summarizes it |
+| `archive-pending` | List the sessions of a project that are journalled but not yet merged |
+| `archive-context` | One round trip for everything a merge reads: the existing section, the pending turns, checksums, the digest, and a watermark |
+| `archive-merge` | Replace the section, clear only the journalled turns it consumed, fold the digest when it is due |
+| `settings-read` / `settings-write` | Read and patch `.memory/plugin.json`, the plugin's own machine-state settings (currently the sidecar model). A `null` value removes a key, which is how a choice is unset |
+
+Merging is a *lossy* rewrite -- superseded decisions are replaced in place, not appended to --
+so the previous version is snapshotted to `.agents/memory/.history/` first, and a hand-edited
+file is never overwritten: the merge comes back as `status: "conflict"`.
+
+### Run one merge by hand
+
+Two ways, and the difference matters: a model chosen by **provider id** can only be called by a
+composition that owns the adapter, and this process is not DSH.
+
+Inside DSH, no key is involved: **Settings → Memory → Sidecar model**, paste the project
+directory, **Scan for pending**, then **Merge**.
+
+Outside DSH, `merge.mjs` needs an endpoint route:
+
+```
+node plugin/scripts/merge-once.mjs --project <dir> --session <id> \
+  [--base-url http://host/v1 --api-key-env VAR] [--day yyyy-mm-dd] [--dry-run]
+```
+
+`--dry-run` prints the prompt instead: no model call, no write.
+
+The merge itself (`merge.mjs`) sends the current section plus the journalled turns and asks for
+revision, not for another log; `model.mjs` calls the chosen model through either route -- DSH's
+LLM service by provider id, or an OpenAI-compatible endpoint by base URL and key. A failed call
+throws a typed `ModelError` and leaves the pending journal untouched, so the next run retries the
+same material instead of losing it.
 
 ## Install
 
@@ -96,6 +143,11 @@ Settings section and its Remote contribution come from the new bundle.
 | `checkpointOnTurnEnd` | `true` | Append a checkpoint when a turn is about to close. |
 | `checkpointOnCompaction` | `true` | Snapshot the surface at `compaction/start`. |
 | `captureOnRemember` | `true` | Capture “记住…” messages. |
+| `archiveEnabled` | `auto` | Whether a completed turn is journalled into `<cwd>/.agents/memory/.pending.jsonl`. `true`/`false` are explicit; `auto` (the default when unset) journals once a sidecar model has been chosen, because choosing the model already answers this question. |
+| `archiveIdleMs` | `300000` | Quiet gap after the last turn before the journalled turns are consolidated. A shorter gap merges a conversation that may not be over; a longer one leaves turns unsaved if the window closes. |
+| `archiveMaxTurns` | `8` | Turn ceiling: merge even without a quiet gap, so a long working session does not push its own merge past the end of the window. |
+| `archiveMaxTokens` | `16000` | Output budget for one consolidation. A truncated answer is rejected rather than written. |
+| `archiveTimeoutMs` | `180000` | Budget for one merge, model call included. |
 | `checkpointDir` | `sessions` | Checkpoint folder, relative to the vault. |
 | `captureDir` | `captures` | Capture folder, relative to the vault. |
 | `maxMessageChars` | `2000` | Per-message transcript bound. |

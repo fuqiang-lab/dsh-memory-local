@@ -15,14 +15,17 @@
 
 import { randomUUID } from 'node:crypto'
 
+import { createArchiveScheduler } from './archive-scheduler.mjs'
 import { formatBriefing } from './briefing.mjs'
 import { MemoryClient } from './client.mjs'
 import {
   buildCompactionCheckpoint,
   buildRememberCapture,
   buildTurnCheckpoint,
+  withoutAnnotation,
 } from './capture.mjs'
 import { resolveConfig } from './config.mjs'
+import { runArchiveMerge } from './merge.mjs'
 import { installSettingsService, renderInstructionSection } from './settings-service.mjs'
 
 export const name = 'dsh-memory-local'
@@ -126,6 +129,104 @@ export function apply(ctx, rawConfig) {
     queues: new Map(),
     capturedMessages: new Set(),
     warned: new Set(),
+    // undefined = not looked up yet; null = looked up and nothing is recorded.
+    archiveRecord: undefined,
+    catchUpDone: false,
+  }
+
+  /** The `llm` service, when this composition mounts one. Read lazily: it may mount later. */
+  const llmService = () => {
+    try {
+      return ctx.get?.('llm')
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * The sidecar-model record, read once from the vault settings.
+   *
+   * With `archiveEnabled: 'auto'` this is also the answer to "should turns be journalled at all":
+   * a user who has chosen the model has already said yes, and a flag that defaults to off is how
+   * someone ends up with a configured model and an empty project directory.
+   */
+  const archiveSelection = async () => {
+    if (state.archiveRecord !== undefined) return state.archiveRecord
+    try {
+      const result = await client.run('settings-read', {})
+      state.archiveRecord = result?.settings?.archive_model ?? null
+    } catch {
+      // A vault that cannot be read is not a reason to cache "no model".
+      return null
+    }
+    return state.archiveRecord
+  }
+
+  const archiveChosen = async () => {
+    if (config.archiveEnabled !== 'auto') return config.archiveEnabled
+    return Boolean(await archiveSelection())
+  }
+
+  /**
+   * Run one merge for one session. Best-effort like every other hook: a missing model, an
+   * unreachable provider, or a slow call must never fail a turn or block shutdown.
+   */
+  const flushArchive = async ({ sessionId, project, reason }) => {
+    const selection = await archiveSelection()
+    if (!selection) return
+    try {
+      const result = await withTimeout(
+        runArchiveMerge({
+          client,
+          project,
+          sessionId,
+          selection,
+          llm: llmService(),
+          maxTokens: config.archiveMaxTokens,
+          timeoutMs: config.archiveTimeoutMs,
+          language: config.briefingLanguage === 'en' ? 'en' : 'zh',
+        }),
+        config.archiveTimeoutMs + 5000,
+        'archive merge',
+      )
+      if (result?.status === 'merged') {
+        logger.info?.(`memory-local: archive merged ${sessionId} (${result.cleared ?? 0} turn(s), ${reason})`)
+      }
+    } catch (error) {
+      warnOnce('archive-merge', 'archive merge failed; turns stay journalled', error)
+    }
+  }
+
+  const archiveScheduler = createArchiveScheduler({
+    idleMs: config.archiveIdleMs,
+    maxTurns: config.archiveMaxTurns,
+    flush: flushArchive,
+    onError: error => warnOnce('archive-merge', 'archive merge failed; turns stay journalled', error),
+  })
+
+  /**
+   * Merge turns left behind by a session that never came back.
+   *
+   * Deliberately narrow: only sessions from an earlier day, at most two, and never the one that
+   * is starting. Session start must stay cheap; this is recovery, not routine work.
+   */
+  const catchUpArchive = async (project, currentSessionId) => {
+    if (state.catchUpDone) return
+    state.catchUpDone = true
+    if (!(await archiveChosen())) return
+    const today = new Date().toLocaleDateString('sv-SE')
+    try {
+      const listing = await client.archivePending({ project })
+      const leftovers = (listing?.sessions ?? [])
+        .filter(row => Number(row.pending) > 0)
+        .filter(row => row.session_id !== currentSessionId && row.day && row.day < today)
+        .slice(0, 2)
+      for (const row of leftovers) {
+        await flushArchive({ sessionId: row.session_id, project, reason: 'catch-up' })
+      }
+    } catch (error) {
+      warnOnce('archive-catchup', 'archive catch-up failed', error)
+    }
   }
 
   const warnOnce = (key, message, error) => {
@@ -155,6 +256,31 @@ export function apply(ctx, rawConfig) {
     } catch (error) {
       warnOnce(`checkpoint:${snapshot.reason}`, `${label} checkpoint failed`, error)
       return undefined
+    }
+  }
+
+  /**
+   * Journal one turn into the project archive.
+   *
+   * Model-free and cheap on purpose: this is the copy that outlives a closed window before any
+   * consolidation runs, and the archive's whole crash story rests on it. Like every other
+   * hook, a failure here is a warning, never a failed turn.
+   */
+  const journalTurn = async (snapshot, cwd) => {
+    if (!(await archiveChosen())) return false
+    try {
+      await client.archiveAppend(
+        {
+          project: cwd,
+          sessionId: snapshot.sessionId,
+          text: withoutAnnotation(snapshot.section),
+        },
+        { timeoutMs: config.writeTimeoutMs },
+      )
+      return true
+    } catch (error) {
+      warnOnce('archive-append', 'archive journal failed', error)
+      return false
     }
   }
 
@@ -195,12 +321,22 @@ export function apply(ctx, rawConfig) {
       .catch(error => warnOnce('reindex', 'vault bootstrap/reindex failed', error))
     return () => {
       state.disposed = true
+      // Best effort: a merge that is still running when the window closes finishes or does not,
+      // and either way the journal keeps the turns for the next attempt.
+      void archiveScheduler.flushAll('dispose')
+      archiveScheduler.stop()
     }
   }, 'dsh-memory-local: vault bootstrap')
 
   // The settings page is optional: a headless composition may not have the
   // Typert/Web surface.  Hooks stay active either way.
-  void installSettingsService(ctx, { client, config, logger })
+  void installSettingsService(ctx, { client, config, logger }, {
+    // The page knows when a model is saved; the hooks should not have to ask again.
+    // The page knows when a model is saved or cleared; drop the cache so the next turn re-reads.
+    onArchiveModelChosen: () => {
+      state.archiveRecord = undefined
+    },
+  })
     .then(({ state: settingsState }) => {
       const systemPrompt = ctx.get('systemPrompt')
       if (!systemPrompt) return
@@ -214,6 +350,13 @@ export function apply(ctx, rawConfig) {
     .catch(error => warnOnce('settings', 'settings service unavailable', error))
 
   ctx.on('agent/created', payload => recallForAgent(payload))
+
+  ctx.on('agent/created', ({ agent }) => {
+    if (state.disposed || config.archiveEnabled === false) return
+    const session = agent?.session
+    if (!session || (config.skipSubagents && isSubagent(session))) return
+    void catchUpArchive(sessionCwd(ctx, session), session.id)
+  })
 
   ctx.on('agent/turn-stopping', async ({ agent, turn, signal }) => {
     if (state.disposed || !config.checkpointOnTurnEnd) return
@@ -231,6 +374,14 @@ export function apply(ctx, rawConfig) {
       })
       if (!snapshot) return
       await enqueue(session.id, () => writeCheckpoint(snapshot, 'turn-end'))
+      // A separate queue key: the archive write may land while the checkpoint is still
+      // opening SQLite, and neither should wait for the other.
+      void enqueue(`${session.id}:archive`, async () => {
+        const journalled = await journalTurn(snapshot, cwd)
+        // Only a landed turn arms the timer: a merge with nothing to read would spend a model
+        // call on material the journal does not have.
+        if (journalled) archiveScheduler.schedule(session.id, cwd)
+      })
     } catch (error) {
       warnOnce('turn-checkpoint', 'turn checkpoint failed', error)
     }

@@ -16,6 +16,8 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { runArchiveMerge } from './merge.mjs'
+
 const PROTOCOL_PACKAGE = '@deepseek-ai/dsh-typert-protocol'
 const REMOTE_METHODS_KEY = '@deepseek-ai/dsh-typert-protocol/remote-methods'
 const SERVICE_KEY = 'memoryLocalSettings'
@@ -53,6 +55,10 @@ const REMOTE_METHODS = [
   'saveProfile',
   'instructions',
   'saveInstructions',
+  'archiveModel',
+  'saveArchiveModel',
+  'archivePending',
+  'archiveRun',
   'refresh',
   'reload',
 ]
@@ -116,16 +122,121 @@ function clamp(value, min, max, fallback) {
   return Math.min(max, Math.max(min, parsed))
 }
 
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * Normalize the sidecar-model form into the record that gets stored.
+ *
+ * Two call routes exist, and the difference has to be explicit somewhere: a provider id means
+ * DSH routes through its registered adapter and owns the credential, while a base URL means the
+ * call goes straight to an OpenAI-compatible endpoint with our own key. Requiring one of them
+ * is what stops a saved record that no code could ever call.
+ *
+ * @returns `{ cleared: true }` for "no sidecar model", else `{ cleared: false, record }`.
+ */
+export function normalizeArchiveSelection(input = {}) {
+  const provider = String(input.provider ?? '').trim()
+  const model = String(input.model ?? '').trim()
+  const baseUrl = String(input.baseUrl ?? '').trim().replace(/\/+$/, '')
+  const custom = input.custom === true
+
+  if (!provider && !model) return { cleared: true, record: null }
+  if (!model) throw new Error('a sidecar model needs a model id')
+  if (!provider && !baseUrl) {
+    throw new Error('a sidecar model needs a provider id or a base URL; otherwise there is no route to call')
+  }
+  if (baseUrl && !/^https?:\/\//i.test(baseUrl)) {
+    throw new Error('a base URL must start with http:// or https://')
+  }
+
+  const record = { provider, model, custom }
+  if (baseUrl) record.base_url = baseUrl
+  return { cleared: false, record }
+}
+
+/**
+ * The shape the page receives. The key itself never leaves the Host: presence plus the last
+ * four characters is enough for the user to recognize which credential is stored, and is not
+ * enough for anyone reading the page payload to use it.
+ */
+export function describeArchiveSelection(record) {
+  if (!record || typeof record !== 'object') return null
+  const provider = String(record.provider ?? '')
+  const model = String(record.model ?? '')
+  if (!provider && !model) return null
+  const apiKey = typeof record.api_key === 'string' ? record.api_key : ''
+  return {
+    provider,
+    model,
+    custom: record.custom === true,
+    base_url: typeof record.base_url === 'string' ? record.base_url : '',
+    has_api_key: apiKey.length > 0,
+    api_key_hint: apiKey.length >= 4 ? apiKey.slice(-4) : (apiKey ? '****' : ''),
+  }
+}
+
+/**
+ * Flatten DSH's provider/model catalog into one list a selector can render.
+ *
+ * Kept free of the service class so it can be tested without the Typert protocol: the useful
+ * behaviour here is failure isolation -- one dormant provider must not blank a selector that
+ * other providers can still fill. A missing `llm` is reported as `available: false` rather
+ * than as an error, because a headless composition legitimately has no model service.
+ *
+ * @param {object | undefined} llm - the `llm` service, when the composition mounts one.
+ */
+export async function collectArchiveCatalog(llm) {
+  const options = []
+  const errors = []
+  if (!llm) return { available: false, options, errors }
+
+  let providers = []
+  try {
+    providers = llm.listProviders()
+  } catch (error) {
+    errors.push({ provider: '', message: errorMessage(error) })
+  }
+  for (const provider of Array.isArray(providers) ? providers : []) {
+    const providerId = String(provider?.id ?? '')
+    if (!providerId) continue
+    try {
+      const models = await llm.listModels(providerId)
+      for (const model of Array.isArray(models) ? models : []) {
+        options.push({
+          provider: providerId,
+          provider_name: String(provider?.name ?? providerId),
+          model: String(model?.id ?? ''),
+          name: String(model?.name ?? model?.id ?? ''),
+          description: typeof model?.description === 'string' ? model.description : '',
+        })
+      }
+    } catch (error) {
+      // A route that is declared but not configured cannot enumerate; the others still can.
+      errors.push({ provider: providerId, message: errorMessage(error) })
+    }
+  }
+  return { available: true, options, errors }
+}
+
 /**
  * Install the Remote service and load the profile/instructions cache.
  * @returns `{ service, state }`, or `undefined` when the DSH protocol package cannot be loaded.
  */
-export async function installSettingsService(ctx, { client, config, logger }) {
+export async function installSettingsService(ctx, { client, config, logger }, hooks = {}) {
   const protocol = await loadProtocol()
   const { TypertRemoteService, RemoteError } = protocol
   const state = {
     instructions: '',
     profileExists: false,
+  }
+  const notifyArchiveModel = chosen => {
+    try {
+      hooks.onArchiveModelChosen?.(chosen)
+    } catch {
+      // The hooks are advisory; a broken callback must not fail a settings write.
+    }
   }
 
   const fail = (code, message) => {
@@ -138,6 +249,8 @@ export async function installSettingsService(ctx, { client, config, logger }) {
       this.client = options.client
       this.pluginConfig = options.pluginConfig
       this.state = options.state
+      this.llm = options.llm
+      this.notifyArchiveModel = options.notifyArchiveModel
     }
 
     async bridge(command, payload, timeoutMs) {
@@ -292,6 +405,125 @@ export async function installSettingsService(ctx, { client, config, logger }) {
         graph: await this.graph(limit),
       }
     }
+
+    /** The plugin's recorded choices, kept in `.memory/plugin.json`. */
+    async settings() {
+      const response = await this.bridge('settings-read', {})
+      const value = response?.settings
+      return value && typeof value === 'object' ? value : {}
+    }
+
+    /**
+     * The sidecar-model choice, next to the catalog DSH can actually route to.
+     *
+     * `available: false` is a real answer rather than an error: a headless composition mounts
+     * no `llm` service, and the page must say so instead of offering a list that cannot be
+     * called. A provider whose adapter cannot enumerate its models is reported per provider,
+     * because one dormant route must not blank the whole selector.
+     */
+    async archiveModel() {
+      const settings = await this.settings()
+      const selection = describeArchiveSelection(settings.archive_model)
+      const llm = typeof this.llm === 'function' ? this.llm() : undefined
+      const catalog = await collectArchiveCatalog(llm)
+      const configured = this.pluginConfig?.archiveEnabled ?? 'auto'
+      // `mode` is what the page renders: three-valued config plus "is a model chosen" is four
+      // states, and the page should not have to re-derive them.
+      const mode = configured === true
+        ? 'on'
+        : configured === false
+          ? 'off'
+          : (selection ? 'auto-on' : 'auto-off')
+      return { ...catalog, selection, archive_enabled: { configured, mode } }
+    }
+
+    /**
+     * Record the sidecar model, or clear it when every name is empty.
+     *
+     * Membership in the catalog is not required. The LLM service accepts unlisted ids through
+     * a registered provider, and a catalog that has not been reloaded since a model was added
+     * must not make a working choice unsavable.
+     *
+     * An empty `apiKey` means "keep the stored one": the page never receives the key, so it
+     * cannot echo it back, and treating empty as "delete" would silently drop a credential
+     * every time someone changed only the model id.
+     */
+    async saveArchiveModel(provider, model, custom, baseUrl, apiKey) {
+      let normalized
+      try {
+        normalized = normalizeArchiveSelection({ provider, model, custom, baseUrl })
+      } catch (error) {
+        fail('memory-local/invalid-model', errorMessage(error))
+      }
+
+      if (normalized.cleared) {
+        const cleared = await this.bridge('settings-write', { settings: { archive_model: null } })
+        this.notifyArchiveModel?.(false)
+        return { selection: null, settings: cleared.settings ?? {} }
+      }
+
+      const existing = (await this.settings()).archive_model
+      const record = { ...normalized.record }
+      const key = String(apiKey ?? '').trim()
+      if (key) record.api_key = key
+      else if (existing && typeof existing.api_key === 'string') record.api_key = existing.api_key
+
+      const written = await this.bridge('settings-write', { settings: { archive_model: record } })
+      const settings = written.settings ?? {}
+      const selection = describeArchiveSelection(settings.archive_model)
+      this.notifyArchiveModel?.(Boolean(selection))
+      return {
+        selection,
+        settings,
+      }
+    }
+
+    /** Sessions with journalled turns but no merged section yet. */
+    async archivePending(project) {
+      const directory = String(project ?? '').trim()
+      if (!directory) fail('memory-local/invalid-project', 'a project directory is required')
+      const result = await this.bridge('archive-pending', { project: directory })
+      return {
+        project: result.project,
+        sessions: Array.isArray(result.sessions) ? result.sessions : [],
+      }
+    }
+
+    /**
+     * Run one merge now, inside DSH.
+     *
+     * This is the only place a provider-route model can be called: `ctx.llm` owns the adapter and
+     * the credential, so no key ever passes through this plugin. The failure path returns the
+     * message instead of throwing a transport error -- a model that is unreachable is a state of
+     * the world, not a broken settings page.
+     */
+    async archiveRun(project, sessionId, day, force) {
+      const directory = String(project ?? '').trim()
+      const session = String(sessionId ?? '').trim()
+      if (!directory || !session) {
+        fail('memory-local/invalid-project', 'a project directory and a session id are required')
+      }
+      const settings = await this.settings()
+      const selection = describeArchiveSelection(settings.archive_model)
+      if (!selection) fail('memory-local/no-model', 'choose a sidecar model first')
+
+      const record = settings.archive_model
+      try {
+        return await runArchiveMerge({
+          client: this.client,
+          project: directory,
+          sessionId: session,
+          day: day || undefined,
+          selection: record,
+          llm: typeof this.llm === 'function' ? this.llm() : undefined,
+          maxTokens: this.pluginConfig?.archiveMaxTokens,
+          force: force === true,
+          language: this.pluginConfig?.briefingLanguage === 'en' ? 'en' : 'zh',
+        })
+      } catch (error) {
+        return { status: 'failed', message: errorMessage(error) }
+      }
+    }
   }
 
   markRemoteMethods(MemorySettingsService)
@@ -299,6 +531,16 @@ export async function installSettingsService(ctx, { client, config, logger }) {
     client,
     pluginConfig: config,
     state,
+    notifyArchiveModel,
+    // A thunk, not the service: `llm` may mount after this plugin, and a headless composition
+    // never mounts it at all.
+    llm: () => {
+      try {
+        return ctx.get?.('llm')
+      } catch {
+        return undefined
+      }
+    },
   })
   await handle
 

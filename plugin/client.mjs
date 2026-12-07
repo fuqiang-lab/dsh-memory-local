@@ -69,7 +69,10 @@ export class MemoryClient {
   }
 
   async run(command, payload = {}, options = {}) {
-    if (!this.vaultReady) {
+    // Vault-scoped commands, unless told otherwise. The archive commands address a project
+    // directory, and must not create a vault as a side effect of leaving a record.
+    const needsVault = options.vault !== false
+    if (needsVault && !this.vaultReady) {
       await mkdir(this.vaultDir, { recursive: true })
       this.vaultReady = true
     }
@@ -88,11 +91,13 @@ export class MemoryClient {
         : this.config.memoryRoot
     }
 
-    const argv = [this.config.bridgePath, command, '--vault', this.vaultDir]
+    const argv = [this.config.bridgePath, command]
+    if (needsVault) argv.push('--vault', this.vaultDir)
+    const cwd = options.cwd ?? this.vaultDir
     let child
     try {
       child = spawn(this.config.pythonPath, argv, {
-        cwd: this.vaultDir,
+        cwd,
         env,
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
@@ -228,5 +233,93 @@ export class MemoryClient {
   async doctor(input = {}, options = {}) {
     await this.ensureReady()
     return this.run('doctor', input, options)
+  }
+
+  // --- Project archive -------------------------------------------------------------
+  //
+  // Same bridge, different destination: these address `<project>/.agents/memory/`, not the
+  // vault, so they skip `ensureReady` -- creating a vault and projecting it is exactly the
+  // kind of side effect a session that only wants to leave a record should not trigger.
+  //
+  // No `sessionId` is invented here. A missing one is a bug in the caller, and spawning a
+  // Python process to be told so would only make the bug slower to find.
+
+  async archiveAppend({ project, sessionId, text, day } = {}, options = {}) {
+    requireText(project, 'project', 'archiveAppend')
+    requireText(sessionId, 'sessionId', 'archiveAppend')
+    requireText(text, 'text', 'archiveAppend')
+    return this.run(
+      'archive-append',
+      { project, session_id: sessionId, text, day: day ?? null },
+      archiveOptions(project, options),
+    )
+  }
+
+  async archiveContext({ project, sessionId, day } = {}, options = {}) {
+    requireText(project, 'project', 'archiveContext')
+    requireText(sessionId, 'sessionId', 'archiveContext')
+    return this.run(
+      'archive-context',
+      { project, session_id: sessionId, day: day ?? null },
+      archiveOptions(project, options),
+    )
+  }
+
+  /** Sessions of one project that the archive or the journal knows about. */
+  async archivePending({ project } = {}, options = {}) {
+    requireText(project, 'project', 'archivePending')
+    return this.run('archive-pending', { project }, archiveOptions(project, options))
+  }
+
+  /**
+   * Apply one consolidated segment.
+   *
+   * `expectedChecksum` and `watermark` come from the matching `archiveContext` call: the
+   * first refuses to overwrite an archive someone edited, the second keeps turns recorded
+   * while the model was thinking. `projectBody` is optional; without it the digest is not
+   * folded this time and stays due.
+   */
+  async archiveMerge(
+    {
+      project,
+      sessionId,
+      body,
+      day,
+      expectedChecksum,
+      watermark,
+      projectBody,
+      projectChecksum,
+      force,
+    } = {},
+    options = {},
+  ) {
+    requireText(project, 'project', 'archiveMerge')
+    requireText(sessionId, 'sessionId', 'archiveMerge')
+    requireText(body, 'body', 'archiveMerge')
+    return this.run(
+      'archive-merge',
+      {
+        project,
+        session_id: sessionId,
+        body,
+        day: day ?? null,
+        expected_checksum: expectedChecksum ?? null,
+        watermark: watermark ?? null,
+        project_body: projectBody ?? null,
+        project_checksum: projectChecksum ?? null,
+        force: force === true,
+      },
+      archiveOptions(project, options),
+    )
+  }
+}
+
+function archiveOptions(project, options) {
+  return { ...options, vault: false, cwd: project }
+}
+
+function requireText(value, name, method) {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new TypeError(`${method} requires a non-empty ${name}`)
   }
 }

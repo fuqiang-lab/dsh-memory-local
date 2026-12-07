@@ -13,6 +13,7 @@ import {
   temporaryVault,
   testConfig,
   waitFor,
+  writeNote,
 } from './helpers.mjs'
 
 const FIXTURES = {
@@ -138,6 +139,163 @@ test('the Host plugin injects a briefing, checkpoints a turn, and captures 记�
   assert.match(capture, /\[capture\] 发布前必须跑完整测试/u)
   assert.match(capture, /原始消息/u)
   assert.match(capture, /记住：发布前必须跑完整测试/u)
+})
+
+test('a completed turn is journalled into the project archive', async t => {
+  const vault = await temporaryVault()
+  t.after(() => vault.cleanup())
+  const project = await temporaryVault('dsh-memory-local-archive-project-')
+  t.after(() => project.cleanup())
+
+  const ctx = makeCtx()
+  t.after(() => ctx.dispose())
+  const config = testConfig(vault.dir, {
+    reindexOnStart: false,
+    recallOnStart: false,
+    archiveEnabled: true,
+    writeTimeoutMs: 20000,
+  })
+  apply(ctx, config)
+
+  const session = makeSession({ id: 'session-archive-test', cwd: project.dir })
+  const agent = fakeAgent(session)
+  session.add('turn/start', { turn: 1 })
+  session.add('user/message', {
+    id: 'm-archive',
+    role: 'user',
+    content: [{ type: 'text', text: '决定：缓存层改用 Memcached' }],
+    source: { kind: 'user' },
+  }, { surfaceOp: 'append' })
+  session.add('assistant/message', {
+    turn: 1,
+    step: 1,
+    message: {
+      role: 'assistant',
+      content: [{ type: 'text', text: '已改完适配器。' }],
+      source: { kind: 'model', provider: 'deepseek', model: 'deepseek-flash' },
+    },
+  }, { surfaceOp: 'append' })
+
+  await ctx.emit('agent/turn-stopping', {
+    agent,
+    turn: 1,
+    signal: new AbortController().signal,
+  })
+
+  const journalPath = path.join(project.dir, '.agents', 'memory', '.pending.jsonl')
+  const journal = await waitFor(async () => {
+    try {
+      const text = await readFile(journalPath, 'utf8')
+      return text.includes('Memcached') ? text : false
+    } catch {
+      return false
+    }
+  }, { timeoutMs: 20000 })
+
+  assert.match(journal, /决定：缓存层改用 Memcached/u)
+  assert.match(journal, /已改完适配器/u)
+  // The marker is this plugin's bookkeeping and has no business in a file a foreign agent reads.
+  assert.doesNotMatch(journal, /dsh-memory-local:seq/u)
+  assert.match(journal, /"session_id": "session-archive-test"/u)
+})
+
+test('the archive stays off unless it is enabled', async t => {
+  const vault = await temporaryVault()
+  t.after(() => vault.cleanup())
+  const project = await temporaryVault('dsh-memory-local-archive-off-')
+  t.after(() => project.cleanup())
+
+  const ctx = makeCtx()
+  t.after(() => ctx.dispose())
+  apply(ctx, testConfig(vault.dir, { reindexOnStart: false, recallOnStart: false }))
+
+  const session = makeSession({ id: 'session-archive-off', cwd: project.dir })
+  const agent = fakeAgent(session)
+  session.add('user/message', {
+    id: 'm-off',
+    role: 'user',
+    content: [{ type: 'text', text: '随便问一句' }],
+    source: { kind: 'user' },
+  }, { surfaceOp: 'append' })
+  await ctx.emit('agent/turn-stopping', {
+    agent,
+    turn: 1,
+    signal: new AbortController().signal,
+  })
+  await waitFor(async () => {
+    try {
+      await readFile(path.join(vault.dir, 'sessions', 'session-archive-off.md'), 'utf8')
+      return true
+    } catch {
+      return false
+    }
+  })
+
+  await assert.rejects(() => readFile(path.join(project.dir, '.agents', 'memory', '.pending.jsonl')))
+})
+
+test('with the toggle left on auto, a chosen sidecar model turns journalling on', async t => {
+  const vault = await temporaryVault()
+  t.after(() => vault.cleanup())
+  const project = await temporaryVault('dsh-memory-local-archive-auto-')
+  t.after(() => project.cleanup())
+  // The model was chosen in the settings page before this session started.
+  await writeNote(vault.dir, '.memory/plugin.json', JSON.stringify({
+    archive_model: { provider: 'deepseek', model: 'v4', custom: false },
+  }))
+
+  const ctx = makeCtx()
+  t.after(() => ctx.dispose())
+  apply(ctx, testConfig(vault.dir, { reindexOnStart: false, recallOnStart: false, writeTimeoutMs: 20000 }))
+
+  const session = makeSession({ id: 'session-auto-archive', cwd: project.dir })
+  const agent = fakeAgent(session)
+  session.add('user/message', {
+    id: 'm-auto',
+    role: 'user',
+    content: [{ type: 'text', text: '决定：缓存层改用 Memcached' }],
+    source: { kind: 'user' },
+  }, { surfaceOp: 'append' })
+  await ctx.emit('agent/turn-stopping', { agent, turn: 1, signal: new AbortController().signal })
+
+  const journal = await waitFor(async () => {
+    const text = await readFile(path.join(project.dir, '.agents', 'memory', '.pending.jsonl'), 'utf8')
+      .catch(() => false)
+    return text && text.includes('Memcached') ? text : false
+  }, { timeoutMs: 20000 })
+
+  assert.match(journal, /Memcached/)
+})
+
+test('with the toggle left on auto and no model chosen, nothing is journalled', async t => {
+  const vault = await temporaryVault()
+  t.after(() => vault.cleanup())
+  const project = await temporaryVault('dsh-memory-local-archive-nomodel-')
+  t.after(() => project.cleanup())
+
+  const ctx = makeCtx()
+  t.after(() => ctx.dispose())
+  apply(ctx, testConfig(vault.dir, { reindexOnStart: false, recallOnStart: false }))
+
+  const session = makeSession({ id: 'session-no-model', cwd: project.dir })
+  const agent = fakeAgent(session)
+  session.add('user/message', {
+    id: 'm-model',
+    role: 'user',
+    content: [{ type: 'text', text: '随便问一句' }],
+    source: { kind: 'user' },
+  }, { surfaceOp: 'append' })
+  await ctx.emit('agent/turn-stopping', { agent, turn: 1, signal: new AbortController().signal })
+  await waitFor(async () => {
+    try {
+      await readFile(path.join(vault.dir, 'sessions', 'session-no-model.md'), 'utf8')
+      return true
+    } catch {
+      return false
+    }
+  })
+
+  await assert.rejects(() => readFile(path.join(project.dir, '.agents', 'memory', '.pending.jsonl')))
 })
 
 test('a failed bridge never fails agent creation', async t => {

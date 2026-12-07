@@ -16,7 +16,7 @@ import argparse
 import json
 import re
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -30,12 +30,21 @@ from memory.api.tools import (
     note_search,
     note_write,
 )
+from memory.archive import catalog as archive_catalog
+from memory.archive import document as archive_document
+from memory.archive import paths as archive_paths
+from memory.archive import pending as archive_pending
+from memory.archive import project as archive_project
+from memory.archive import readme as archive_readme
+from memory.archive import writer as archive_writer
+from memory.archive.errors import ArchiveConflict
 from memory.markdown.parser import split_frontmatter
 from memory.retrieval.context import build_context
 from memory.retrieval.query import SearchItemType, SearchQuery, parse_since
 from memory.retrieval.search import search as run_search
 from memory.retrieval.timeline import recent_changes
 from memory.store.db import connect, index_path
+from memory.store.settings import read_settings, write_settings
 from memory.stdio import utf8_when_redirected
 
 DONE_WORDS = re.compile(
@@ -794,6 +803,197 @@ def command_overview(vault: Path, payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# --- Project archive ---------------------------------------------------------------
+#
+# Three commands, one step each: journal a turn, ask what a merge would read, apply the
+# result. The model call stays on the Host side, so this stays a deterministic boundary --
+# it decides what may change on disk, never what the text says.
+
+
+def _archive_project(payload: dict[str, Any]) -> Path:
+    raw = str(payload.get("project") or "").strip()
+    if not raw:
+        raise ValueError("archive commands require a project directory")
+    return Path(raw).expanduser().resolve()
+
+
+def _archive_session(payload: dict[str, Any]) -> str:
+    session_id = str(payload.get("session_id") or "").strip()
+    if not session_id:
+        raise ValueError("archive commands require a session_id")
+    return session_id
+
+
+def _archive_day(payload: dict[str, Any]) -> date:
+    raw = str(payload.get("day") or "").strip()
+    if not raw:
+        return datetime.now(UTC).astimezone().date()
+    return date.fromisoformat(raw)
+
+
+def command_settings_read(vault: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    """The plugin's recorded choices: machine state beside the index, not vault notes."""
+    return {"settings": read_settings(vault)}
+
+
+def command_settings_write(vault: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    """Merge a patch; a null value removes a key, which is how a choice is unset."""
+    patch = payload.get("settings")
+    if not isinstance(patch, dict) or not patch:
+        raise ValueError("settings-write requires a non-empty settings object")
+    return {"settings": write_settings(vault, patch)}
+
+
+def command_archive_append(vault: Path | None, payload: dict[str, Any]) -> dict[str, Any]:
+    """Journal one turn before anything has summarized it.
+
+    Cheap and model-free on purpose: this is the write that makes the idle timer affordable,
+    because what the timer defers is never the only copy of the turn.
+    """
+    project = _archive_project(payload)
+    session_id = _archive_session(payload)
+    text = str(payload.get("text") or "").strip()
+    if not text:
+        raise ValueError("archive-append requires text")
+
+    turn = archive_pending.PendingTurn.record(session_id, text, day=_archive_day(payload))
+    path = archive_pending.append(project, turn)
+    return {
+        "status": "recorded",
+        "path": str(path),
+        "session_id": turn.session_id,
+        "day": turn.day,
+        "recorded_at": turn.recorded_at,
+        "pending": len(archive_pending.read(project, session_id=session_id)),
+    }
+
+
+def command_archive_pending(vault: Path | None, payload: dict[str, Any]) -> dict[str, Any]:
+    """Sessions the archive or the journal knows about, newest first.
+
+    Includes sessions with nothing pending: re-merging an existing segment on purpose (after a
+    bad or truncated answer) is the repair path, and it needs those sessions listed too.
+    """
+    project = _archive_project(payload)
+    return {
+        "status": "ok",
+        "project": str(project),
+        "sessions": archive_catalog.sessions(project),
+    }
+
+
+def command_archive_context(vault: Path | None, payload: dict[str, Any]) -> dict[str, Any]:
+    """What one merge would read, in one round trip.
+
+    Both sides of a merge are returned: the segment as it stands (the thing to revise, not
+    append to) and the journalled turns (the only copy of what happened since). Returns
+    ``watermark`` as well, so the merge can clear exactly the turns it consumed.
+    """
+    project = _archive_project(payload)
+    session_id = _archive_session(payload)
+    day = _archive_day(payload)
+
+    day_path = archive_paths.day_document(project, day)
+    text = day_path.read_text(encoding="utf-8") if day_path.exists() else ""
+    segment = archive_document.find_segment(text, session_id) if text.strip() else None
+    turns = archive_pending.read(project, session_id=session_id)
+
+    project_path = archive_paths.project_document(project)
+    project_text = project_path.read_text(encoding="utf-8") if project_path.exists() else ""
+    return {
+        "status": "ok",
+        "day": day.isoformat(),
+        "day_path": str(day_path),
+        "checksum": archive_writer.segment_checksum(project, day),
+        "segment": text[segment.start_offset : segment.end_offset] if segment else "",
+        "pending": [turn.text for turn in turns],
+        "pending_count": len(turns),
+        "watermark": turns[-1].recorded_at if turns else None,
+        "project_path": str(project_path),
+        "project_body": archive_document.read_body(project_text),
+        "project_checksum": notes.file_checksum(project_path),
+        "project_due": archive_project.is_due(project, day),
+    }
+
+
+def command_archive_merge(vault: Path | None, payload: dict[str, Any]) -> dict[str, Any]:
+    """Apply a consolidated segment, then forget only the turns it consumed.
+
+    Order is the contract: the day file is written before the journal is cleared, so a crash
+    between the two costs a repeated merge and never a lost turn. A conflict is a normal
+    outcome of an optimistic write, so it is reported as a status the Host can retry from
+    rather than as a bridge failure.
+    """
+    project = _archive_project(payload)
+    session_id = _archive_session(payload)
+    day = _archive_day(payload)
+    body = str(payload.get("body") or "").strip()
+    if not body:
+        raise ValueError("archive-merge requires a body")
+
+    try:
+        merged = archive_writer.merge_session(
+            project,
+            day,
+            session_id,
+            body,
+            expected_checksum=payload.get("expected_checksum") or None,
+        )
+    except ArchiveConflict as error:
+        return {
+            "status": "conflict",
+            "day": day.isoformat(),
+            "expected": error.expected,
+            "actual": error.actual,
+        }
+
+    cleared = archive_pending.clear(
+        project, session_id, upto=payload.get("watermark") or None
+    )
+    pointer = archive_readme.ensure_readme(project)
+
+    folded: dict[str, Any] | None = None
+    project_body = str(payload.get("project_body") or "").strip()
+    if project_body:
+        try:
+            result = archive_project.merge_project(
+                project,
+                day,
+                project_body,
+                expected_checksum=payload.get("project_checksum") or None,
+                # A forced repair re-folds even when the day is already folded: the section the
+                # digest was written from just changed, so the watermark is not a reason to keep
+                # the old wording.
+                force=payload.get("force") is True,
+            )
+        except ArchiveConflict as error:
+            # The session segment is already safe; a stale digest is worth reporting, not
+            # worth failing the merge that carried it.
+            folded = {"status": "conflict", "expected": error.expected, "actual": error.actual}
+        else:
+            folded = {
+                "status": "folded" if result.changed else "unchanged",
+                "changed": result.changed,
+                "created": result.created,
+                "skipped": result.skipped,
+                "checksum": result.checksum,
+                "snapshot": str(result.snapshot) if result.snapshot else None,
+            }
+
+    return {
+        "status": "merged",
+        "day": day.isoformat(),
+        "path": str(merged.path),
+        "checksum": merged.checksum,
+        "changed": merged.changed,
+        "created": merged.created,
+        "snapshot": str(merged.snapshot) if merged.snapshot else None,
+        "cleared": cleared,
+        "readme": str(pointer) if pointer else None,
+        "project": folded,
+    }
+
+
 COMMANDS = {
     "recall": command_recall,
     "append-checkpoint": command_append_checkpoint,
@@ -809,6 +1009,22 @@ COMMANDS = {
     "search": command_search,
     "reindex": command_reindex,
     "doctor": command_doctor,
+    "settings-read": command_settings_read,
+    "settings-write": command_settings_write,
+    "archive-append": command_archive_append,
+    "archive-pending": command_archive_pending,
+    "archive-context": command_archive_context,
+    "archive-merge": command_archive_merge,
+}
+
+# Commands that address a project directory instead of a vault. They must not be made to
+# create a vault on the way past: the archive lives in the project, and a session in a
+# project the user never gave a vault to should still be able to leave a record.
+ARCHIVE_COMMANDS = {
+    "archive-append",
+    "archive-pending",
+    "archive-context",
+    "archive-merge",
 }
 
 
@@ -818,7 +1034,9 @@ def main(argv: list[str] | None = None) -> int:
     utf8_when_redirected()
     parser = argparse.ArgumentParser(prog="dsh-memory-local-bridge")
     parser.add_argument("command", choices=sorted(COMMANDS))
-    parser.add_argument("--vault", required=True)
+    # Vault-scoped commands need a vault; archive commands address a project directory and
+    # must not create a vault as a side effect of leaving a record.
+    parser.add_argument("--vault")
     args = parser.parse_args(argv)
 
     raw = sys.stdin.read()
@@ -829,8 +1047,14 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("bridge input must be a JSON object")
         payload = loaded
 
-    vault = Path(args.vault).expanduser().resolve()
-    vault.mkdir(parents=True, exist_ok=True)
+    if args.command in ARCHIVE_COMMANDS:
+        vault = Path(args.vault).expanduser().resolve() if args.vault else None
+    else:
+        if not args.vault:
+            parser.error(f"{args.command} requires --vault")
+        vault = Path(args.vault).expanduser().resolve()
+        vault.mkdir(parents=True, exist_ok=True)
+
     result = COMMANDS[args.command](vault, payload)
     sys.stdout.write(json.dumps(result, ensure_ascii=False, default=_json_default))
     sys.stdout.write("\n")

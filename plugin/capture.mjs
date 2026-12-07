@@ -31,12 +31,21 @@ export function messageText(message) {
     .trim()
 }
 
-/** A one-line, parser-safe rendering for an observation body. */
-export function escapeInline(value, limit = 240) {
+/** A one-line, parser-safe rendering for an observation body.
+ *
+ * `allowLinks` keeps `[[Target]]` intact so it is read back as a `links_to` edge. It is
+ * off by default because a bracket pair is only a link when an author wrote one on
+ * purpose: tool output and model prose mentioning `arr[[i]]` would otherwise mint edges
+ * to notes that do not exist. Callers pass it for human-authored text only.
+ *
+ * `#tag` is escaped either way: a tag is a claim about the whole note, and a body that
+ * gains one by accident outlives the sentence that caused it.
+ */
+export function escapeInline(value, limit = 240, { allowLinks = false } = {}) {
   const normalized = String(value ?? '')
     .replace(/\r?\n+/g, ' ')
-    .replace(/\[\[/g, '[ [')
-    .replace(/\]\]/g, '] ]')
+    .replace(/\[\[/g, allowLinks ? '[[' : '[ [')
+    .replace(/\]\]/g, allowLinks ? ']]' : '] ]')
     .replace(/#(?=[\p{L}\p{N}_\-/])/gu, '＃')
     .replace(/\s+/g, ' ')
     .trim()
@@ -48,9 +57,15 @@ export function escapeInline(value, limit = 240) {
   return safe.length <= limit ? safe : `${safe.slice(0, Math.max(0, limit - 1))}…`
 }
 
-/** Escape an observation body while keeping its content searchable. */
-function escapeObservation(value, limit = 1200) {
-  return escapeInline(value, limit)
+const LINKING = { allowLinks: true }
+
+/** Escape an observation body while keeping its content searchable.
+ *
+ * `allowLinks` is forwarded for the two channels an author writes: the human's request
+ * and the model's answer to it. The tool summary never gets it.
+ */
+function escapeObservation(value, limit = 1200, options = {}) {
+  return escapeInline(value, limit, options)
 }
 
 /** Detect the explicit remember instruction at the start of a human message. */
@@ -271,6 +286,20 @@ function annotation(seq) {
   return `<!-- dsh-memory-local:seq=${seq} -->`
 }
 
+/**
+ * The same text with capture markers removed.
+ *
+ * The marker is this plugin's own bookkeeping. It belongs in the vault checkpoint, where
+ * `_last_checkpoint_seq` reads it back, and not in the project archive, which a tool that has
+ * never heard of us must be able to read as plain Markdown.
+ */
+export function withoutAnnotation(text) {
+  return String(text ?? '')
+    .replace(/^[ \t]*<!--\s*dsh-memory-local:seq=\d+\s*-->[ \t]*$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
 function safeId(sessionId) {
   return String(sessionId ?? 'session').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'session'
 }
@@ -320,8 +349,11 @@ export function buildTurnCheckpoint({ session, turn, cwd, config, reason = 'turn
   const head = `### ${labels.snap} ${turn} · ${nowLabel()}`
   const observations = [
     `- [${labels.turn}] ${turn} · ${reason}`,
-    request ? `- [${labels.request}] ${escapeObservation(request)}` : '',
-    outcome ? `- [${labels.outcome}] ${escapeObservation(outcome)}` : '',
+    // The request and the outcome are what an author wrote, so a wiki-link in them is
+    // deliberate and becomes an edge. The tool summary is not: `arr[[i]]` or a path in
+    // output would mint edges to notes that were never named.
+    request ? `- [${labels.request}] ${escapeObservation(request, 1200, LINKING)}` : '',
+    outcome ? `- [${labels.outcome}] ${escapeObservation(outcome, 1200, LINKING)}` : '',
     tools ? `- [${labels.tools}] ${escapeObservation(tools)}` : '',
   ].filter(Boolean)
   const transcript = renderTranscript(items)
@@ -379,8 +411,8 @@ export function buildCompactionCheckpoint({ session, event, cwd, config }) {
     ? { snap: 'Pre-compaction snapshot', request: 'request', outcome: 'outcome', tools: 'tools', transcript: 'Recent surface' }
     : { snap: '压缩前快照', request: '请求', outcome: '结果', tools: '工具', transcript: '压缩前对话' }
   const observations = [
-    request ? `- [${labels.request}] ${escapeObservation(request)}` : '',
-    outcome ? `- [${labels.outcome}] ${escapeObservation(outcome)}` : '',
+    request ? `- [${labels.request}] ${escapeObservation(request, 1200, LINKING)}` : '',
+    outcome ? `- [${labels.outcome}] ${escapeObservation(outcome, 1200, LINKING)}` : '',
     tools ? `- [${labels.tools}] ${escapeObservation(tools)}` : '',
   ].filter(Boolean)
   const transcript = renderTranscript(items)
@@ -487,8 +519,8 @@ export function buildRememberCapture({ session, event, cwd, config }) {
     .map(line => line.trim())
     .filter(Boolean)
     .slice(0, 16)
-  const observations = lines.map(line => `- [capture] ${escapeObservation(line)}`)
-  if (observations.length === 0) observations.push(`- [capture] ${escapeObservation(captured)}`)
+  const observations = lines.map(line => `- [capture] ${escapeObservation(line, 1200, LINKING)}`)
+  if (observations.length === 0) observations.push(`- [capture] ${escapeObservation(captured, 1200, LINKING)}`)
 
   const now = new Date()
   const labels = language === 'en'

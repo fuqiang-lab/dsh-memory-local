@@ -11,7 +11,21 @@ import {
   messageText,
 } from '../capture.mjs'
 import { renderInstructionSection } from '../settings-service.mjs'
+import { resolveConfig } from '../config.mjs'
 import { testConfig } from './helpers.mjs'
+
+test('the archive toggle is three-valued, and unset means "follow the model"', () => {
+  const resolve = raw => resolveConfig(raw, { DSH_HOME: '/tmp/dsh', HOME: '/tmp' }).archiveEnabled
+
+  assert.equal(resolve({}), 'auto')
+  assert.equal(resolve({ archiveEnabled: true }), true)
+  assert.equal(resolve({ archiveEnabled: false }), false)
+  assert.equal(resolve({ archiveEnabled: 'off' }), false)
+  assert.equal(resolve({ archiveEnabled: 'yes' }), true)
+  assert.equal(resolve({ archiveEnabled: 'auto' }), 'auto')
+  // Anything unrecognizable falls back to the safe reading: ask the recorded choice.
+  assert.equal(resolve({ archiveEnabled: 'whatever' }), 'auto')
+})
 
 const config = testConfig('C:/tmp/memory-vault-test')
 const cwd = 'D:/Coding/example-project'
@@ -37,6 +51,17 @@ test('escapeInline keeps captured prose from being read back as syntax', () => {
   // Existing rules, restated because they are the ones that make a body safe at all.
   assert.equal(escapeInline('see [[Cache Layer]] and #infra'), 'see [ [Cache Layer] ] and ＃infra')
   assert.equal(escapeInline('two\nlines'), 'two lines')
+})
+
+test('escapeInline keeps a link only where an author wrote one', () => {
+  // `allowLinks` is what lets a graph edge survive capture. A tag is still escaped: it
+  // would be read as a claim about the whole note.
+  assert.equal(
+    escapeInline('see [[Cache Layer]] and #infra', 240, { allowLinks: true }),
+    'see [[Cache Layer]] and ＃infra',
+  )
+  // Tool output is not an author writing, so the default stays.
+  assert.equal(escapeInline('arr[[i]] in output'), 'arr[ [i] ] in output')
 })
 
 test('detectRemember does not fire on ordinary mentions or mid-sentence text', () => {  assert.equal(detectRemember('我记住了'), null)
