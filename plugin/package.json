@@ -1,0 +1,46 @@
+{
+  "name": "dsh-memory-local",
+  "version": "1.1.1",
+  "private": true,
+  "description": "DeepSeek Harness bundle: recalls active tasks and recent work at session start, checkpoints stable turns before compaction, captures explicit 记住 requests, and provides a Settings page for memories, the graph, the user profile, and custom system-prompt instructions.",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "config.mjs",
+    "client.mjs",
+    "capture.mjs",
+    "briefing.mjs",
+    "settings-service.mjs",
+    "bridge.py",
+    "cordis.patch.yml",
+    "locale",
+    "README.md",
+    "icon.svg"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

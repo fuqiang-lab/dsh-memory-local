@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Local memory",
+    "description": "Recalls active tasks and recent work at session start, checkpoints stable turns before compaction, and captures explicit 记住 requests into a local Markdown vault. A Settings page manages memories, the graph, the user profile, and custom system-prompt instructions."
+  }
+}

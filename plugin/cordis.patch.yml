@@ -1,0 +1,17 @@
+# dsh-memory-local bundle layer.
+#
+# The Host plugin inserts memory hooks into the running plugin tree:
+#
+#   session start    → recall active tasks + recent work into a briefing
+#   stable turn      → append a checkpoint note to the Markdown vault
+#   compaction start → snapshot the visible conversation before it is replaced
+#   "记住…"         → capture the explicit request immediately
+#
+# `vaultDir` defaults to `$DSH_HOME/memory-vault`; `pythonPath` and `memoryRoot`
+# are discovered from a linked checkout of this repository, and can be set below
+# when the memory engine lives elsewhere.
+- insert:
+    - id: memory-local
+      name: dsh-memory-local
+      config:
+        enabled: true
