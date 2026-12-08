@@ -100,7 +100,9 @@ modified: 2026-07-27
 | `> - [cat] 内容` blockquote 内 | 不是 observation（callout 外壳） |
 | `- type [[Target]]` | relation（type 为单 token；含空格须引号） |
 | `- [[Target]]` / 散文中的 `[[X]]` | 隐式 `links_to` relation |
-| `` `[[X]]` `` / `\[[X]]` | 不是 relation（代码里的、转义的链接是"关于链接的散文"） |
+| `[text](./path.md)` / `[text][ref]` + `[ref]: ./path.md` | `links_to` relation，`to_name` 是**作者写的路径原文** |
+| `https:` / `mailto:` / `file:` / `#fragment` / `![image](x.png)` | 不是 relation（不指向本 vault 的文件） |
+| `` `[[X]]` `` / `\[[X]]` / 行内代码里的 `[a](b.md)` | 不是 relation（代码里的、转义的链接是"关于链接的散文"） |
 | `- @kind[..)` 前缀 | 该 observation/relation 的时态限定 |
 
 **块级结构由 Markdown 解析器给出，行正则只负责语法。** 同一个 `- [cat] x` 在列表里是事实、在围栏或四空格缩进下是代码样例、在 blockquote 里是 callout 外壳；没有任何行形状能区分这三种情况，之前的近似做法正是从缩进代码里造出 observation、把 `- [>]` 当成 category 的来源。因此 `memory.markdown.parser` 用 markdown-it-py 取块结构（`_blocks()` 只认 `inline` 块），再用本模块的语法读它；缩进代码、围栏、HTML 块、标题根本不会进入语法。
@@ -108,6 +110,15 @@ modified: 2026-07-27
 两条随之而来的精度规则：**行内代码与转义**在扫描 wiki 链接时按 CommonMark 的定界符规则掩码，嵌套的 `[[Outer [[Inner]]]]` 按深度配对（得一个目标，不是截断的半个）；**context 用平衡括号反向扫描**，`(see (a) note)` 是一个 context。跨行折行的列表项合成一条 observation——软换行是排版，不是两个事实。
 
 有序列表（`1. [cat] x`）**不**算 observation：枚举不是本 vault 的断言语法，收进来是没人要求的行为变更。
+
+**路径型链接的解析规则。** `to_name` 存作者写的原文（`./deep/same.md`、`../guide.md`、`/notes/a.md`），
+解析时才相对**所在笔记**的目录展开——这样远程存储解析、事后移动都不改变结果。前导 `/` 指向项目根；
+`#fragment` 与 `?query` 不影响指向哪个文件，先剥掉；爬出项目根的路径（`../../outside.md`）**不解析**，
+因为 vault 里没有它指的东西。**路径是独立命名空间**：`[g](./guide.md)` 只匹配文件路径，永不匹配
+标题恰好叫 `guide.md` 的笔记——写路径的全部意义就是排除这种猜测。反向也一样：标题 `getting-started`
+不会被补成 `getting-started.md`。
+
+这是**唯一**能把两条同名笔记分开的写法：`[[Shared]]` 在两条同名笔记之间无从选择，`./one/shared.md` 可以。
 
 **时态限定符**：五种 kind —— `effective` / `valid` / `occurred` / `due` / `mentioned`，缺省 `valid`。区间用半开数学记号 `[a,b)`。故意**不提供** `recorded`：记录时间由系统生成，不由作者书写。
 

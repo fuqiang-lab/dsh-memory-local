@@ -79,6 +79,66 @@ def test_markdown_links_are_not_observations():
     assert [relation.to_name for relation in note.relations] == []
 
 
+# --- Markdown links as edges -----------------------------------------------------
+#
+# basic-memory records an ordinary `[text](path)` as a `links_to` relation, so a vault
+# written for any Markdown reader produces graph edges. The target is the path exactly as
+# the author wrote it; resolution against the note's own location happens later, so a note
+# parsed from elsewhere still resolves the same way.
+
+
+def test_a_markdown_link_to_a_note_becomes_a_links_to_edge():
+    note = parse("See [the guide](../guides/Getting%20Started.md#install).\n")
+    assert [(r.relation_type, r.to_name) for r in note.relations] == [
+        ("links_to", "../guides/Getting%20Started.md")
+    ]
+
+
+def test_a_fragment_and_query_do_not_change_which_file_is_named():
+    # Both links name the same file, so they are one edge -- the point is that neither
+    # `#top` nor `?raw=1` leaks into the stored path.
+    note = parse("- [a](notes.md#top) and [b](notes.md?raw=1)\n")
+    assert [r.to_name for r in note.relations] == ["notes.md"]
+
+
+def test_a_fragment_only_link_and_a_query_only_link_are_not_edges():
+    note = parse("[a](#anchor) [b](?q=1)\n")
+    assert [r.to_name for r in note.relations] == []
+
+
+def test_external_and_non_file_links_are_not_edges():
+    note = parse(
+        "[a](https://example.com) [b](mailto:x@y.z) [c](#fragment) [d](file:///tmp/x)\n"
+    )
+    assert [r.to_name for r in note.relations] == []
+
+
+def test_images_are_not_edges():
+    note = parse("![alt](./diagram.png)\n")
+    assert [r.to_name for r in note.relations] == []
+
+
+def test_a_markdown_link_inside_an_inline_code_span_is_not_an_edge():
+    note = parse("Write `[a](b.md)` to link it.\n")
+    assert [r.to_name for r in note.relations] == []
+
+
+def test_a_markdown_link_inside_fenced_code_is_not_an_edge():
+    note = parse("```\n[a](b.md)\n```\n")
+    assert [r.to_name for r in note.relations] == []
+
+
+def test_a_reference_style_markdown_link_is_an_edge():
+    note = parse("See [the guide][g].\n\n[g]: ../guides/Getting Started.md\n")
+    assert [r.to_name for r in note.relations] == ["../guides/Getting Started.md"]
+
+
+def test_a_markdown_link_and_a_wikilink_to_one_note_are_two_edges():
+    # They name different spellings, so resolution decides whether they are the same note.
+    note = parse("- [a](a.md) and [[A]]\n")
+    assert sorted(r.to_name for r in note.relations) == ["A", "a.md"]
+
+
 def test_explicit_relation_uses_its_relation_type():
     note = parse('- depends_on [[Cache Client]] (hard dependency)\n')
     (relation,) = note.relations
