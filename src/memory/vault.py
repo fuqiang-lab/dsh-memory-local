@@ -113,28 +113,38 @@ def atomic_write(absolute: Path, payload: bytes) -> None:
         raise
 
 
-def resolve_note(connection: sqlite3.Connection, identifier: str) -> sqlite3.Row | None:
+def resolve_note(
+    connection: sqlite3.Connection, identifier: str, *, project_id: int | None = None
+) -> sqlite3.Row | None:
     """Resolve an identifier by path, permalink, or title.
 
-    Ambiguity is an error rather than a coin flip: editing the wrong note because two
-    share a title is not a failure the caller can notice afterwards.
-    """
+Ambiguity is an error rather than a coin flip: editing the wrong note because two
+share a title is not a failure the caller can notice afterwards.
+
+``project_id`` limits the lookup to one project. Without it the search covers the whole
+vault, which is what a corresponding title collision across projects makes ambiguous --
+the same two notes that resolve cleanly inside their own projects.
+"""
     normalized = _with_md_suffix(_relative(identifier)) if "/" in identifier else identifier
+    scope = " AND project_id = ?" if project_id is not None else ""
+    scope_params: tuple = (project_id,) if project_id is not None else ()
     for column in ("file_path", "permalink"):
         row = connection.execute(
-            f"SELECT * FROM entity WHERE {column} = ?", (normalized,)
+            f"SELECT * FROM entity WHERE {column} = ?{scope}", (normalized, *scope_params)
         ).fetchone()
         if row is not None:
             return row
         if normalized != identifier:
             row = connection.execute(
-                f"SELECT * FROM entity WHERE {column} = ?", (identifier,)
+                f"SELECT * FROM entity WHERE {column} = ?{scope}",
+                (identifier, *scope_params),
             ).fetchone()
             if row is not None:
                 return row
 
     rows = connection.execute(
-        "SELECT * FROM entity WHERE lower(title) = lower(?)", (identifier,)
+        f"SELECT * FROM entity WHERE lower(title) = lower(?){scope}",
+        (identifier, *scope_params),
     ).fetchall()
     if len(rows) > 1:
         raise AmbiguousNote(

@@ -72,9 +72,13 @@ def _observations(connection: sqlite3.Connection, entity_id: int) -> list[dict]:
     ]
 
 
-def _outgoing(connection: sqlite3.Connection, entity_id: int) -> list[sqlite3.Row]:
+def _outgoing(
+    connection: sqlite3.Connection, entity_id: int, *, project_id: int | None = None
+) -> list[sqlite3.Row]:
+    scoped = " AND r.project_id = ?" if project_id is not None else ""
+    params: tuple = (entity_id, project_id) if project_id is not None else (entity_id,)
     return connection.execute(
-        """
+        f"""
         SELECT r.relation_type AS relation_type,
                r.to_id AS other_id,
                r.to_name AS to_name,
@@ -84,16 +88,20 @@ def _outgoing(connection: sqlite3.Connection, entity_id: int) -> list[sqlite3.Ro
                e.updated_at AS updated_at
           FROM relation r
           LEFT JOIN entity e ON e.id = r.to_id
-         WHERE r.from_id = ?
+         WHERE r.from_id = ?{scoped}
          ORDER BY r.ord
         """,
-        (entity_id,),
+        params,
     ).fetchall()
 
 
-def _incoming(connection: sqlite3.Connection, entity_id: int) -> list[sqlite3.Row]:
+def _incoming(
+    connection: sqlite3.Connection, entity_id: int, *, project_id: int | None = None
+) -> list[sqlite3.Row]:
+    scoped = " AND r.project_id = ?" if project_id is not None else ""
+    params: tuple = (entity_id, project_id) if project_id is not None else (entity_id,)
     return connection.execute(
-        """
+        f"""
         SELECT r.relation_type AS relation_type,
                r.from_id AS other_id,
                NULL AS to_name,
@@ -103,10 +111,10 @@ def _incoming(connection: sqlite3.Connection, entity_id: int) -> list[sqlite3.Ro
                e.updated_at AS updated_at
           FROM relation r
           JOIN entity e ON e.id = r.from_id
-         WHERE r.to_id = ?
+         WHERE r.to_id = ?{scoped}
          ORDER BY e.updated_at DESC
         """,
-        (entity_id,),
+        params,
     ).fetchall()
 
 
@@ -168,13 +176,19 @@ def build_context(
 
     visited = {int(row["id"])}
     frontier: list[tuple[int, int]] = [(int(row["id"]), 0)]
+    # The walk stays inside the root note's project. An edge can only ever point at a note
+    # in the same project, so this guard is normally a no-op -- it earns its place when a
+    # row was written by an older build, moved by hand, or when the project dimension is
+    # new and a stale edge survived a migration. Following one would report a note the
+    # caller's scope cannot read.
+    project_id = int(row["project_id"])
 
     while frontier and len(related) < max_related:
         next_frontier: list[tuple[int, int]] = []
         for entity_id, level in frontier:
             if level >= depth:
                 continue
-            for neighbour in _outgoing(connection, entity_id):
+            for neighbour in _outgoing(connection, entity_id, project_id=project_id):
                 if not _wanted_type(neighbour["relation_type"], wanted):
                     continue
                 if neighbour["other_id"] is None:
@@ -207,7 +221,7 @@ def build_context(
                 )
                 next_frontier.append((candidate, level + 1))
 
-            for neighbour in _incoming(connection, entity_id):
+            for neighbour in _incoming(connection, entity_id, project_id=project_id):
                 if not _wanted_type(neighbour["relation_type"], wanted):
                     continue
                 candidate, direction = int(neighbour["other_id"]), "in"

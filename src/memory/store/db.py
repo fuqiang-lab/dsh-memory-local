@@ -8,6 +8,7 @@ from pathlib import Path
 from memory.store.schema import (
     META_SQL,
     MIGRATION_1_TO_2_SQL,
+    MIGRATION_2_TO_3_SQL,
     SCHEMA_SQL,
     SCHEMA_VERSION,
 )
@@ -16,7 +17,7 @@ MEMORY_DIR = ".memory"
 INDEX_FILENAME = "index.db"
 
 # Applied in order from the stored version up to SCHEMA_VERSION.
-MIGRATIONS: dict[int, str] = {1: MIGRATION_1_TO_2_SQL}
+MIGRATIONS: dict[int, str] = {1: MIGRATION_1_TO_2_SQL, 2: MIGRATION_2_TO_3_SQL}
 
 
 def memory_dir(vault_root: Path) -> Path:
@@ -62,7 +63,12 @@ def ensure_schema(connection: sqlite3.Connection) -> None:
         )
 
     for step in range(version, SCHEMA_VERSION):
+        # A table rebuild must drop the old table while its children still reference it.
+        # SQLite ignores a PRAGMA inside a transaction, so the guard belongs out here
+        # rather than in the migration script text.
+        connection.execute("PRAGMA foreign_keys = OFF")
         connection.executescript(MIGRATIONS[step])
+        connection.execute("PRAGMA foreign_keys = ON")
     _set_version(connection, SCHEMA_VERSION)
     # Projections are rebuildable, so a migration never has to preserve them. Clearing
     # the derived state and the stored checksums makes the next reindex fill them in,

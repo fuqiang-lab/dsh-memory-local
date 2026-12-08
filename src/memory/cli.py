@@ -28,6 +28,7 @@ from memory.retrieval.search import search as run_search
 from memory.retrieval.semantic import create_semantic_index
 from memory.retrieval.timeline import recent_changes
 from memory.store.db import connect, index_path, memory_dir
+from memory.store.projects import resolve_project_scope
 from memory.stdio import utf8_when_redirected
 from memory.sync.reconcile import detect_drift
 from memory.sync.watch import WatchOutcome, watch_vault
@@ -124,20 +125,22 @@ def command_search(args: argparse.Namespace) -> int:
 
     item_types = tuple(SearchItemType(value) for value in _split(args.items))
     requested = SearchMode(args.mode)
-    query = SearchQuery(
-        text=args.query,
-        item_types=item_types or None,
-        note_types=_split(args.note_types),
-        categories=_split(args.categories),
-        since=since,
-        temporal=temporal,
-        mode=requested,
-        limit=args.limit,
-        offset=args.offset,
-    )
 
     connection = open_index(vault_root)
     try:
+        project_ids = resolve_project_scope(connection, getattr(args, "project", None))
+        query = SearchQuery(
+            text=args.query,
+            item_types=item_types or None,
+            note_types=_split(args.note_types),
+            categories=_split(args.categories),
+            since=since,
+            temporal=temporal,
+            mode=requested,
+            limit=args.limit,
+            offset=args.offset,
+            project_ids=project_ids,
+        )
         semantic = (
             create_semantic_index(connection) if requested is not SearchMode.TEXT else None
         )
@@ -439,6 +442,10 @@ def command_delete(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mem", description=__doc__)
     parser.add_argument("--vault", help="vault root (default: current directory)")
+    parser.add_argument(
+        "--project",
+        help="limit this command to one project (default: every project in the vault)",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     reindex = sub.add_parser("reindex", help="rebuild the index from Markdown files")

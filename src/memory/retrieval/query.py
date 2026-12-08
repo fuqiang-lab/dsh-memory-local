@@ -124,6 +124,11 @@ class SearchQuery:
     mode: SearchMode = SearchMode.TEXT
     limit: int = 10
     offset: int = 0
+    # Which project's notes this query may see. None means "every project in the vault",
+    # which is what a command-line search over the whole vault asks for; a single project
+    # id is what a caller working inside one project asks for. A query never sees an edge
+    # or a statement from a project it did not name -- the same closure the graph keeps.
+    project_ids: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)

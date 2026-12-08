@@ -33,6 +33,16 @@ def project_temporal_rows(
     """Rebuild one entity's intervals. Returns (rows written, warnings)."""
     connection.execute("DELETE FROM memory_time WHERE entity_id = ?", (entity_id,))
 
+    # The interval belongs to the note's project, and the note is the only thing that knows
+    # it. Reading it here keeps the caller from having to thread a project id through a
+    # function whose only job is a time window.
+    stamp = connection.execute(
+        "SELECT project_id FROM entity WHERE id = ?", (entity_id,)
+    ).fetchone()
+    if stamp is None:
+        return 0, []
+    project_id = stamp["project_id"]
+
     written = 0
     warnings: list[str] = []
     for source in sources:
@@ -48,12 +58,13 @@ def project_temporal_rows(
         connection.execute(
             """
             INSERT INTO memory_time
-                (source_type, source_id, entity_id, time_kind, range_axis,
+                (project_id, source_type, source_id, entity_id, time_kind, range_axis,
                  lower_value, upper_value, lower_inclusive, upper_inclusive,
                  is_empty, source_text)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                project_id,
                 source.source_type,
                 source.source_id,
                 entity_id,

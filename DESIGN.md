@@ -36,7 +36,7 @@
 | Postgres / pgvector / Milvus / asyncpg | **删除** | SQLite + sqlite-vec 足够；单方言免去全部双引擎分支 |
 | Redis 读缓存 | **删除** | 本地单进程，OS 页缓存已经够用 |
 | WorkOS 鉴权 / workspace / tenant / S3 | **删除** | 单用户单机 |
-| `project_id` 贯穿全表 | **删除** | 一个 vault（根目录 + 一个 DB）就是全部隔离边界 |
+| `project_id` 贯穿全表 | **保留** | 与 basic-memory 对齐：图、搜索、解析都在项目内闭合。见 §5 的项目维度 |
 | `accepted_project_note_change` + 分区水位 | **简化为 `change_log`** | 保留"变更时间线"用于 recent 与增量重索引；去掉"已物化/settled"概念 |
 | Wiki 投影、OKF 导出、导入器 | **删除** | 非记忆核心 |
 | 语义检索（fastembed + 重排） | **降为可选安装** | 见 §8 |
@@ -125,9 +125,18 @@ modified: 2026-07-27
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
+-- 项目 = 隔离与命名边界。name 是项目名，root_path 是它拥有的目录前缀（'' 表示 vault 根）
+CREATE TABLE project (
+  id         INTEGER PRIMARY KEY,
+  name       TEXT NOT NULL UNIQUE,
+  root_path  TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
+
 -- 一个 Markdown 文件 = 一行
 CREATE TABLE entity (
   id          INTEGER PRIMARY KEY,
+  project_id  INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
   external_id TEXT NOT NULL UNIQUE,        -- 稳定外部标识，移动不变
   file_path   TEXT NOT NULL UNIQUE,        -- vault 相对路径，正斜杠
   permalink   TEXT UNIQUE,                 -- 语义地址；一次派生，永不静默重算
@@ -142,22 +151,26 @@ CREATE TABLE entity (
 );
 CREATE INDEX ix_entity_type    ON entity(note_type);
 CREATE INDEX ix_entity_updated ON entity(updated_at);
+CREATE INDEX ix_entity_project ON entity(project_id);
 
 -- 分类断言，归属唯一源实体
 CREATE TABLE observation (
-  id        INTEGER PRIMARY KEY,
-  entity_id INTEGER NOT NULL REFERENCES entity(id) ON DELETE CASCADE,
-  ord       INTEGER NOT NULL,              -- 文件中出现序号，保证稳定排序
-  category  TEXT NOT NULL,
-  content   TEXT NOT NULL,
-  context   TEXT,
-  tags      TEXT NOT NULL DEFAULT '[]',
+  id         INTEGER PRIMARY KEY,
+  project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+  entity_id  INTEGER NOT NULL REFERENCES entity(id) ON DELETE CASCADE,
+  ord        INTEGER NOT NULL,             -- 文件中出现序号，保证稳定排序
+  category   TEXT NOT NULL,
+  content    TEXT NOT NULL,
+  context    TEXT,
+  tags       TEXT NOT NULL DEFAULT '[]',
   UNIQUE(entity_id, ord)
 );
+CREATE INDEX ix_observation_entity ON observation(project_id, entity_id);
 
--- 有向边；目标消失时保边不保点
+-- 有向边；目标消失时保边不保点。project_id 冗余一份，遍历靠它做项目内闭合
 CREATE TABLE relation (
   id            INTEGER PRIMARY KEY,
+  project_id    INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
   from_id       INTEGER NOT NULL REFERENCES entity(id) ON DELETE CASCADE,
   to_id         INTEGER REFERENCES entity(id) ON DELETE SET NULL,
   to_name       TEXT NOT NULL,             -- 作者原文；未解析时也保留
@@ -172,6 +185,7 @@ CREATE INDEX ix_relation_unresolved ON relation(to_name) WHERE to_id IS NULL;
 -- 时态投影：一条断言 → 若干区间
 CREATE TABLE memory_time (
   id              INTEGER PRIMARY KEY,
+  project_id      INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
   source_type     TEXT NOT NULL,           -- 'observation' | 'relation'
   source_id       INTEGER NOT NULL,
   entity_id       INTEGER NOT NULL REFERENCES entity(id) ON DELETE CASCADE,
@@ -184,11 +198,13 @@ CREATE TABLE memory_time (
   is_empty        INTEGER NOT NULL DEFAULT 0,
   source_text     TEXT NOT NULL
 );
-CREATE INDEX ix_time_join ON memory_time(source_type, source_id);
+CREATE INDEX ix_time_join  ON memory_time(source_type, source_id);
+CREATE INDEX ix_time_project ON memory_time(project_id);
 
 -- 检索行：三种类型同表，(row_type, ref_id) 是其身份
 CREATE TABLE search_row (
   id         INTEGER PRIMARY KEY,
+  project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
   row_type   TEXT NOT NULL,                -- 'entity' | 'observation' | 'relation'
   ref_id     INTEGER NOT NULL,
   entity_id  INTEGER NOT NULL,
@@ -200,6 +216,7 @@ CREATE TABLE search_row (
   updated_at TEXT NOT NULL,
   UNIQUE(row_type, ref_id)
 );
+CREATE INDEX ix_search_row_project ON search_row(project_id);
 
 -- 词法索引；rowid 与 search_row.id 一一对应
 CREATE VIRTUAL TABLE search_fts USING fts5(
@@ -210,6 +227,7 @@ CREATE VIRTUAL TABLE search_fts USING fts5(
 -- 变更时间线
 CREATE TABLE change_log (
   seq            INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id     INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
   entity_id      INTEGER NOT NULL,
   operation      TEXT NOT NULL,            -- created|updated|moved|deleted
   file_path      TEXT NOT NULL,
@@ -239,7 +257,39 @@ CREATE VIRTUAL TABLE chunk_vec USING vec0(
 );
 ```
 
-**为什么没有 `project_id`**：vault 即隔离边界。需要多套记忆就开多个 vault，用不同根目录和不同 `index.db`，而不是在每张表加一列再处处过滤——后者是所有查询的负担，只为支撑一个本地用不到的场景。
+**为什么有 `project_id`（v3 起）**：与 basic-memory 的隔离规则对齐——一个 entity、它拥有的
+observation 与 relation、以及这些边解析到的目标，全部属于同一个项目；边不跨项目。
+
+> 早期版本没有这一列，理由是"vault 即隔离边界"。那在只有一篇目录树时成立，但一旦 vault 里同时有
+> 知识目录与工具目录（插件写的 `sessions/`、`captures/`），"vault 即项目"就让两者共用一张命名空间：
+> 两处同名的笔记互相抢 `[[Title]]`，而工具目录里的检查点又必须和知识目录互相可见。项目维度把这两件事
+> 分开：**命名空间按项目分，链接按项目闭合**。
+
+**项目怎么划分**：默认规则零配置——**路径的第一段即项目**，`notes/a.md` 归 `notes`，
+`work/deep/b.md` 归 `work`，vault 根目录的笔记归特殊项目 `''`。
+
+默认规则表达不了的是"若干顶层目录本属同一个项目"。`.memory/config.toml` 因此可以合并：
+
+```toml
+[projects]
+"" = ["notes", "sessions", "captures"]
+```
+
+键是项目名，值是它拥有的目录前缀；最长前缀胜出。未列出的顶层目录仍按默认规则各自成项目。
+配置里指向不存在目录的条目会被忽略——它不能凭空造出一个空项目，也不该吞掉真正存在的目录。
+配置损坏时退回默认规则：默认规则本身是合法的布局，损坏只该损失合并，不该阻塞索引。
+
+**谁决定 layout**：`reindex_vault` 一次读定 layout 并在整轮里复用；逐篇重读会让一次运行中途的
+配置编辑把同一项目的两篇笔记分到两个项目里。投影时由 `index/project.py` 按路径解析并写入
+`project_id`——笔记无法被投影进"没有项目"的状态，因为行本身写不出来。
+
+**插件侧**：`sessions/` 与 `captures/` 是工具目录而非知识边界，所以 `bridge.py` 在启动简报时
+把 `notes`/`sessions`/`captures` 合并成一个项目，并**把这份合并写进 `config.toml`**。写而不是只
+在读取时应用，是因为 layout 决定行被写进哪个项目，而那些行由 `reindex_vault` 写；只读时合并的
+话，简报会按一个没有任何行归属的 project id 去过滤。显式配置永远优先。
+
+**`ON DELETE SET NULL` 依旧成立**：删目标不删边。项目维度加在这之上而不改变它——边在项目内
+保持未解析，等项目内那篇笔记被创建时再由前向引用解析接上。
 
 **为什么 `ON DELETE SET NULL` 而不是级联删边**：删除目标实体不该抹掉源笔记里的引用。源笔记 Markdown 里那段 `[[X]]` 还在，图就必须还在，表现为"未解析"（`to_id` 为 NULL、`to_name` 保留）——这正是链接到尚未创建的笔记时的同一状态。目标重建后，前向引用解析会把它接回去。**静默丢边等于在坏链之上报告一切正常。**
 
@@ -363,6 +413,10 @@ query ──┬──► FTS 腿 ─────────┐
 
 **两种边同表，但可以只要一种。** 作者写的 `- depends_on [[X]]` 和解析器从散文里任何 `[[X]]` 推断出的 `links_to` 进同一张表。`relation_types` 过滤让"只沿声称的语义遍历"成为可选：被排除的边在遍历之前就被丢弃，所以既不消耗一跳，也不能作为通路走到更远的笔记——遍历之后再筛会让被丢弃的边把路堵死，报出一张比请求更小的图。空集合等于不过滤，比较大小写无关。响应里回显 `relation_types`，让空图能读对：是"没有这些类型的边"，不是"根本没有边"。
 
+**遍历在项目内闭合。** 起点笔记的 `project_id` 在整个游走过程中固定，出边与入边都只沿同一项目的 relation 行。正常情况下这只是多余的守卫——边本来就不可能指向别的项目——它的价值在于兜住旧版本写的行、手工挪动的行，以及迁移后残留的边：跟着一条这样的边走，会把调用方无权读取的笔记报进结果。
+
+**为什么边不跨项目。** 项目是命名空间，不是权限：两个项目可以各有一篇 `[[Notes]]`，各自解析到自己的那篇。若边允许跨项目，第一个项目里的 `[[Notes]]` 就只能在两篇之间猜一个，前向引用解析也会把一条本属于别处的链接接上来。**跨项目的知识不是"看不见"，而是"不存在"**——需要两个项目互相引用时，它们是同一个项目，只是被配置拆开了。
+
 ---
 
 ## 9. MCP 工具面
@@ -392,9 +446,14 @@ query ──┬──► FTS 腿 ─────────┐
 3. **`(row_type, ref_id)` 是检索行身份。** 时态子查询靠这个三元组接进检索表。
 4. **索引与文件解析同一份字节。** 先落盘，再解析落盘结果。
 5. **删目标保边。** `to_id` 置空、`to_name` 留存，等待前向引用解析。
-6. **原文永不规范化。** frontmatter 原样保留，包括不支持的 YAML 别名与合并键——静默丢弃作者写的字节比报错更糟。
-7. **归档与索引单向隔离。** `.agents/memory/` 永不被索引；索引的存在与否永不影响归档。归档的机器状态
-   （校验和、pending 轮次）只能待 `.state.json`，不得写进 Markdown——那一份要能在没有本系统的机器上被读懂。
+6. **图在项目内闭合。** 边只连接同一项目的两篇笔记；解析、遍历、检索都在 `project_id` 内进行。
+   一个项目内的 `[[Notes]]` 永远指该项目自己的那篇，不与别处同名笔记竞争。
+7. **项目由路径决定，不由内容决定。** layout 在每轮索引开始时读定一次并在整轮复用。
+8. **未指定项目 ≠ 匹配不到项目。** `project_ids=None` 是"全部项目"，空集合是"无结果"——
+   调用方问了某个项目却拿到整个 vault，是读起来像"过滤没生效"的静默错误。
+9. **原文永不规范化。** frontmatter 原样保留，包括不支持的 YAML 别名与合并键——静默丢弃作者写的字节比报错更糟。
+10. **归档与索引单向隔离。** `.agents/memory/` 永不被索引；索引的存在与否永不影响归档。归档的机器状态
+    （校验和、pending 轮次）只能待 `.state.json`，不得写进 Markdown——那一份要能在没有本系统的机器上被读懂。
 
 ---
 

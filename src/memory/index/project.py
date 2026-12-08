@@ -32,6 +32,12 @@ from memory.index.temporal_index import (
     project_temporal_rows,
 )
 from memory.markdown.parser import parse_file_timestamps, parse_note, slugify
+from memory.store.projects import (
+    ProjectLayout,
+    load_layout,
+    project_for_path,
+    top_level_directories,
+)
 from memory.timefmt import format_instant, now_canonical
 
 DEFAULT_NOTE_TYPE = "note"
@@ -128,6 +134,7 @@ def project_note(
     operation_override: str | None = None,
     previous_file_path: str | None = None,
     recheck_warnings: bool = False,
+    layout: ProjectLayout | None = None,
 ) -> ProjectionResult:
     """Index one note from its file on disk."""
     relative = file_path.replace("\\", "/").lstrip("/")
@@ -195,16 +202,25 @@ def project_note(
 
     operation = operation_override or ("updated" if existing is not None else "created")
 
+    # The note's project is decided by its path, not by its content, so it needs no parse.
+    # Resolving it here (rather than at the entrypoint) keeps every caller honest: a note
+    # cannot be projected into no project, because the row cannot be written without one.
+    layout = layout or load_layout(vault_root, directories=top_level_directories(connection))
+    project_id = project_for_path(
+        connection, relative, layout, created_at=now_canonical()
+    )
+
     with connection:
         if existing is not None:
             connection.execute(
                 """
                 UPDATE entity
-                   SET permalink = ?, title = ?, note_type = ?, metadata = ?, checksum = ?,
-                       mtime = ?, size = ?, created_at = ?, updated_at = ?
+                   SET project_id = ?, permalink = ?, title = ?, note_type = ?, metadata = ?,
+                       checksum = ?, mtime = ?, size = ?, created_at = ?, updated_at = ?
                  WHERE id = ?
                 """,
                 (
+                    project_id,
                     permalink,
                     parsed.title,
                     parsed.note_type,
@@ -222,11 +238,12 @@ def project_note(
             cursor = connection.execute(
                 """
                 INSERT INTO entity
-                    (external_id, file_path, permalink, title, note_type, metadata,
-                     checksum, mtime, size, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (project_id, external_id, file_path, permalink, title, note_type,
+                     metadata, checksum, mtime, size, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
+                    project_id,
                     uuid.uuid4().hex,
                     relative,
                     permalink,
@@ -253,10 +270,12 @@ def project_note(
         for ordinal, observation in enumerate(parsed.observations):
             cursor = connection.execute(
                 """
-                INSERT INTO observation (entity_id, ord, category, content, context, tags)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO observation
+                    (project_id, entity_id, ord, category, content, context, tags)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
+                    project_id,
                     entity_id,
                     ordinal,
                     observation.category,
@@ -276,10 +295,12 @@ def project_note(
         for ordinal, relation in enumerate(parsed.relations):
             cursor = connection.execute(
                 """
-                INSERT INTO relation (from_id, to_id, to_name, relation_type, context, ord)
-                VALUES (?, NULL, ?, ?, ?, ?)
+                INSERT INTO relation
+                    (project_id, from_id, to_id, to_name, relation_type, context, ord)
+                VALUES (?, ?, NULL, ?, ?, ?, ?)
                 """,
                 (
+                    project_id,
                     entity_id,
                     relation.to_name,
                     relation.relation_type,
@@ -307,10 +328,12 @@ def project_note(
         connection.execute(
             """
             INSERT INTO change_log
-                (entity_id, operation, file_path, prev_file_path, checksum, source, at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                (project_id, entity_id, operation, file_path, prev_file_path, checksum,
+                 source, at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                project_id,
                 entity_id,
                 operation,
                 relative,
@@ -352,7 +375,7 @@ def delete_entity(
     """
     relative = file_path.replace("\\", "/").lstrip("/")
     row = connection.execute(
-        "SELECT id FROM entity WHERE file_path = ?", (relative,)
+        "SELECT id, project_id FROM entity WHERE file_path = ?", (relative,)
     ).fetchone()
     if row is None:
         return False
@@ -360,10 +383,11 @@ def delete_entity(
         connection.execute(
             """
             INSERT INTO change_log
-                (entity_id, operation, file_path, prev_file_path, checksum, source, at)
-            VALUES (?, 'deleted', ?, NULL, NULL, ?, ?)
+                (project_id, entity_id, operation, file_path, prev_file_path, checksum,
+                 source, at)
+            VALUES (?, ?, 'deleted', ?, NULL, NULL, ?, ?)
             """,
-            (row["id"], relative, source, now_canonical()),
+            (row["project_id"], row["id"], relative, source, now_canonical()),
         )
         # The foreign key cascades search_row and memory_time away, but a full-text table
         # cannot be part of a foreign key, so its entries have to be removed by hand.
@@ -393,6 +417,19 @@ def reindex_vault(
 ) -> ReindexResult:
     """Rebuild the index for a whole vault, then resolve the graph once."""
     files = iter_markdown_files(vault_root)
+    # One layout for the whole run: the config is read once, and every note in the pass is
+    # classified by the same rule. Re-reading per note would let a mid-run config edit put
+    # two notes of one project into different projects.
+    layout = load_layout(
+        vault_root,
+        directories=sorted(
+            {
+                path.split("/", 1)[0]
+                for path in files
+                if "/" in path
+            }
+        ),
+    )
     index = build_target_index(connection)
 
     created = updated = unchanged = 0
@@ -406,6 +443,7 @@ def reindex_vault(
             source=source,
             target_index=index,
             recheck_warnings=True,
+            layout=layout,
         )
         temporal_rows += result.temporal_rows
         for warning in result.warnings:
