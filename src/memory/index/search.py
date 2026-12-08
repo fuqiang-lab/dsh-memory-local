@@ -150,7 +150,7 @@ def project_search_rows(
 ) -> int:
     """Rebuild one entity's search rows. Returns how many rows were written."""
     stamps = connection.execute(
-        "SELECT created_at, updated_at FROM entity WHERE id = ?", (entity_id,)
+        "SELECT project_id, created_at, updated_at FROM entity WHERE id = ?", (entity_id,)
     ).fetchone()
     if stamps is None:
         return 0
@@ -161,11 +161,12 @@ def project_search_rows(
         cursor = connection.execute(
             """
             INSERT INTO search_row
-                (row_type, ref_id, entity_id, permalink, title, stems, snippet,
+                (project_id, row_type, ref_id, entity_id, permalink, title, stems, snippet,
                  metadata, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                stamps["project_id"],
                 draft.row_type,
                 draft.ref_id,
                 entity_id,

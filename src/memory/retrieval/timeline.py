@@ -19,14 +19,28 @@ def recent_changes(
     limit: int = 50,
     operations: tuple[str, ...] | None = None,
     entity_id: int | None = None,
+    project_ids: tuple[int, ...] | None = None,
 ) -> list[dict]:
     """Newest changes first.
 
     A deleted note has no entity row left to join, so its permalink and title come from the
     journal itself where available; the feed still reports that something was removed.
+
+    ``project_ids`` limits the feed to those projects. The journal carries ``project_id``
+    directly, so a project's history survives every note in it being deleted -- joining
+    through ``entity`` alone would silently drop those rows.
     """
     conditions: list[str] = []
     params: dict[str, object] = {"limit": limit}
+
+    if project_ids is not None:
+        if not project_ids:
+            conditions.append("1 = 0")
+        else:
+            placeholders = ", ".join(f":pid_{index}" for index in range(len(project_ids)))
+            for index, project_id in enumerate(project_ids):
+                params[f"pid_{index}"] = project_id
+            conditions.append(f"c.project_id IN ({placeholders})")
 
     if since is not None:
         conditions.append("c.at >= :since")

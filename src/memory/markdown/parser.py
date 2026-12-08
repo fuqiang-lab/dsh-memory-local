@@ -343,6 +343,90 @@ def _wikilink_targets(text: str) -> list[str]:
     return targets
 
 
+# `[text](destination "title")` and its reference form `[text][label]`. The destination may
+# be wrapped in angle brackets, which is how a path containing spaces is escaped.
+_INLINE_LINK = re.compile(
+    r"(?<!!)"  # a leading `!` makes it an image, which names a picture, not a note
+    r"\[(?P<text>[^\]\[]*)\]"
+    r"\((?P<destination><[^>]*>|[^)\s]*)(?:\s+[\"'][^\"']*[\"'])?\)"
+)
+_REFERENCE_LINK = re.compile(r"(?<!!)\[(?P<text>[^\]\[]*)\]\[(?P<label>[^\]\[]*)\]")
+_REFERENCE_DEFINITION = re.compile(
+    # The destination is either an angle-bracketed value, which may contain spaces, or a
+    # bare path that runs to the end of the line, because `Getting Started.md` contains
+    # one. A quoted title may follow either form.
+    r"^[ ]{0,3}\[(?P<label>[^\]\[]+)\]:[ \t]*"
+    r"(?P<destination><[^>]*>|[^\s]+(?:[ \t]+[^\s]+)*?)"
+    r"(?:[ \t]+[\"'][^\"']*[\"'])?[ \t]*$",
+    re.MULTILINE,
+)
+_SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
+
+
+def _link_destination(raw: str) -> str | None:
+    """The note path a Markdown link names, or None when it names no note.
+
+    Fragments and query strings do not change which file a link targets, so both are
+    dropped. A destination that carries a URL scheme addresses something outside this
+    vault (`https:`, `mailto:`, a `file:` path), and a fragment-only link points inside
+    the current page; neither is an edge.
+    """
+    destination = raw.strip()
+    if destination.startswith("<") and destination.endswith(">"):
+        destination = destination[1:-1].strip()
+    if not destination or destination.startswith("#"):
+        return None
+    if _SCHEME.match(destination):
+        return None
+    destination = destination.split("#", 1)[0].split("?", 1)[0]
+    if not destination:
+        return None
+    return _clean_target(destination) or None
+
+
+def _reference_definitions(text: str) -> dict[str, str]:
+    """Every ``[label]: destination`` definition in a document, keyed by folded label."""
+    return {
+        match.group("label").strip().casefold(): match.group("destination")
+        for match in _REFERENCE_DEFINITION.finditer(text)
+    }
+
+
+def _markdown_link_targets(
+    text: str, definitions: dict[str, str] | None = None
+) -> list[str]:
+    """Every note path named by a Markdown link in one block.
+
+    These are exact paths, not titles: the author wrote a file, so the graph stores the
+    file. Nothing here adds an `.md`, guesses a title, or applies an alias -- resolution
+    turns the path into a project path relative to the note, and a path that names no file
+    stays unresolved until one appears, exactly like a wiki-link to a note not yet written.
+
+    Inline code spans are masked first, so a link written inside backticks stays prose
+    about a link. ``definitions`` is passed in because a reference-style link's target is
+    defined anywhere in the document, not necessarily in the block that uses it.
+    """
+    masked = _masked(text, _code_span_ranges(text))
+    targets: list[str] = []
+
+    for match in _INLINE_LINK.finditer(masked):
+        target = _link_destination(match.group("destination"))
+        if target:
+            targets.append(target)
+
+    resolved = _reference_definitions(text) if definitions is None else definitions
+    for match in _REFERENCE_LINK.finditer(masked):
+        label = (match.group("label") or match.group("text")).strip().casefold()
+        destination = resolved.get(label)
+        if destination is None:
+            continue
+        target = _link_destination(destination)
+        if target:
+            targets.append(target)
+
+    return targets
+
+
 # --- Observation / relation grammar ----------------------------------------------
 
 
@@ -553,6 +637,11 @@ def parse_note(
     relations: list[ParsedRelation] = []
     warnings: list[str] = []
 
+    # A reference-style link's target is defined once, anywhere in the document, and read
+    # from whichever block uses it. Collecting the definitions up front keeps a link in one
+    # paragraph resolvable by a definition in another.
+    definitions = _reference_definitions(body)
+
     for block in _blocks(body):
         text = _fold_lines(block.text)
         if not text:
@@ -578,6 +667,17 @@ def parse_note(
                 observations.append(parsed.observation)
 
         for target in _wikilink_targets(text):
+            relations.append(
+                ParsedRelation(
+                    relation_type="links_to",
+                    to_name=target,
+                    context=None,
+                    time_qualifier=None,
+                    line=block.line,
+                )
+            )
+
+        for target in _markdown_link_targets(text, definitions):
             relations.append(
                 ParsedRelation(
                     relation_type="links_to",

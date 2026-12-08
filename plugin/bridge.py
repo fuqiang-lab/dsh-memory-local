@@ -39,13 +39,22 @@ from memory.archive import readme as archive_readme
 from memory.archive import writer as archive_writer
 from memory.archive.errors import ArchiveConflict
 from memory.markdown.parser import split_frontmatter
+from memory.index.project import iter_markdown_files
 from memory.retrieval.context import build_context
 from memory.retrieval.query import SearchItemType, SearchQuery, parse_since
 from memory.retrieval.search import search as run_search
 from memory.retrieval.timeline import recent_changes
 from memory.store.db import connect, index_path
+from memory.store.projects import (
+    ROOT_PROJECT,
+    ProjectLayout,
+    config_path,
+    load_layout,
+    project_id_by_name,
+)
 from memory.store.settings import read_settings, write_settings
 from memory.stdio import utf8_when_redirected
+from memory.vault import atomic_write
 
 DONE_WORDS = re.compile(
     r"(?i)(?:^|\b)(?:done|complete|completed|closed|cancelled|canceled|archived)(?:\b|$)"
@@ -159,6 +168,7 @@ def _active_tasks(
     categories: list[str],
     note_types: list[str],
     limit: int,
+    project_ids: tuple[int, ...] | None = None,
 ) -> list[dict[str, Any]]:
     wanted = {category.strip().lower() for category in categories if category.strip()}
     typed = {note_type.strip().lower() for note_type in note_types if note_type.strip()}
@@ -168,6 +178,7 @@ def _active_tasks(
             item_types=(SearchItemType.OBSERVATIONS,),
             categories=tuple(sorted(wanted)),
             limit=max(limit * 4, 32),
+            project_ids=project_ids,
         ),
     )
 
@@ -181,6 +192,7 @@ def _active_tasks(
                 item_types=(SearchItemType.NOTES,),
                 note_types=tuple(sorted(typed)),
                 limit=max(limit * 4, 32),
+                project_ids=project_ids,
             ),
         )
         for hit in typed_hits:
@@ -319,6 +331,86 @@ def _recent_checkpoints(vault: Path, limit: int) -> list[dict[str, Any]]:
     return checkpoints
 
 
+def _recall_layout(vault: Path) -> ProjectLayout:
+    """The layout the plugin reads the vault with.
+
+    The plugin writes checkpoints to ``sessions/`` and captures to ``captures/``. Under the
+    bare default rule each of those is its own project, so a briefing that searched for
+    tasks would never see a checkpoint and a checkpoint would never link to the note it
+    belongs to. They are tooling directories, not knowledge boundaries, so the briefing
+    reads the vault as one project.
+
+    A ``config.toml`` that already merges the directories wins outright: it is the user's
+    answer to this same question, and overriding it here would make the plugin the authority
+    on where knowledge is filed.
+
+    The merge is *written* to ``config.toml`` rather than applied only at read time. The
+    layout decides which project a note's rows belong to, and those rows are written by
+    ``reindex_vault``; a briefing that read with a merge the index never wrote would filter
+    on a project id nothing is filed under.
+    """
+    configured = load_layout(vault)
+    if configured.groups:
+        return configured
+    directories = sorted(
+        {
+            path.split("/", 1)[0]
+            for path in iter_markdown_files(vault)
+            if "/" in path
+        }
+    )
+    merged = [
+        name for name in ("notes", "sessions", "captures") if name in directories
+    ]
+    # One directory is already one project; merging it would only rename it to the root
+    # project and change how its notes are addressed. There is nothing to join, so the
+    # default rule stands.
+    if len(merged) < 2:
+        return configured
+    layout = ProjectLayout(groups={ROOT_PROJECT: tuple(merged)})
+    _remember_layout(vault, layout)
+    return layout
+
+
+def _remember_layout(vault: Path, layout: ProjectLayout) -> None:
+    """Record the merged layout so indexing files notes the way the briefing reads them."""
+    path = config_path(vault)
+    prefixes = layout.groups.get(ROOT_PROJECT)
+    if not prefixes or path.exists():
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        rendered = "[projects]\n{} = [{}]\n".format(
+            _toml_key(ROOT_PROJECT),
+            ", ".join(f'"{prefix}"' for prefix in prefixes),
+        )
+        atomic_write(path, rendered.encode("utf-8"))
+    except OSError:
+        # A vault that cannot record the merge still gets a briefing; it just reads every
+        # project, which is the pre-project behaviour and never wrong, only broader.
+        return
+
+
+def _toml_key(name: str) -> str:
+    """Quote a TOML key, including the empty one standing for the vault root."""
+    return f'"{name}"'
+
+
+def _recall_scope(connection, vault: Path) -> tuple[int, ...] | None:
+    """The project ids a briefing may read, resolved through the plugin's layout.
+
+    Returns ``None`` (every project) when the merged layout found nothing to merge, so a
+    vault the plugin cannot classify still produces a briefing rather than an empty one.
+    """
+    layout = _recall_layout(vault)
+    if not layout.groups:
+        return None
+    project_id = project_id_by_name(connection, ROOT_PROJECT)
+    if project_id is None:
+        return None
+    return (project_id,)
+
+
 def command_recall(vault: Path, payload: dict[str, Any]) -> dict[str, Any]:
     since = payload.get("since") or "14d"
     categories = _tags(payload.get("active_categories")) or ["goal", "task", "next", "todo", "open"]
@@ -333,11 +425,13 @@ def command_recall(vault: Path, payload: dict[str, Any]) -> dict[str, Any]:
 
     connection = connect(index_path(vault))
     try:
+        scope = _recall_scope(connection, vault)
         active = _active_tasks(
             connection,
             categories=categories,
             note_types=note_types,
             limit=active_limit,
+            project_ids=scope,
         )
         graphs = _graph(
             connection,
@@ -350,6 +444,7 @@ def command_recall(vault: Path, payload: dict[str, Any]) -> dict[str, Any]:
             connection,
             since=parse_since(since),
             limit=recent_limit,
+            project_ids=scope,
         )
         checkpoints = _recent_checkpoints(vault, checkpoint_limit) if checkpoint_limit else []
     finally:

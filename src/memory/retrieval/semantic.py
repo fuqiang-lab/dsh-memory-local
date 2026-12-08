@@ -133,7 +133,7 @@ class SemanticIndex:
         """Rebuild one note's chunks and vectors. Returns the number of chunks."""
         row = self.connection.execute(
             """
-            SELECT e.id, e.permalink, e.checksum, s.snippet AS body
+            SELECT e.id, e.project_id, e.permalink, e.checksum, s.snippet AS body
               FROM entity e
               LEFT JOIN search_row s
                      ON s.entity_id = e.id AND s.row_type = 'entity'
@@ -164,9 +164,16 @@ class SemanticIndex:
             vectors = self.provider.embed([chunk.text for chunk in chunks])
             for chunk, vector in zip(chunks, vectors):
                 cursor = self.connection.execute(
-                    "INSERT INTO chunk (entity_id, ord, text, permalink, checksum) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (entity_id, chunk.ord, chunk.text, row["permalink"], row["checksum"]),
+                    "INSERT INTO chunk (project_id, entity_id, ord, text, permalink, checksum) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        row["project_id"],
+                        entity_id,
+                        chunk.ord,
+                        chunk.text,
+                        row["permalink"],
+                        row["checksum"],
+                    ),
                 )
                 self.connection.execute(
                     "INSERT INTO chunk_vec (rowid, embedding) VALUES (?, ?)",

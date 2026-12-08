@@ -19,7 +19,7 @@ from typing import Any
 
 from memory import vault as notes
 from memory.index.project import reindex_vault
-from memory.retrieval.context import MAX_DEPTH, build_context
+from memory.retrieval.context import MAX_DEPTH, build_context, project_subgraph
 from memory.retrieval.query import (
     QueryError,
     SearchItemType,
@@ -319,6 +319,31 @@ def note_context(
             depth=depth,
             since=parse_since(since),
             max_related=max_related,
+            relation_types=relation_types,
+        )
+    finally:
+        connection.close()
+
+
+def project_graph(
+    vault_root: Path,
+    project: str,
+    *,
+    limit: int | None = None,
+    offset: int = 0,
+    connected_only: bool = False,
+    relation_types: list[str] | None = None,
+) -> dict[str, Any]:
+    """One project's subgraph: its notes and the edges between them."""
+    vault_root = Path(vault_root)
+    connection = _open(vault_root)
+    try:
+        return project_subgraph(
+            connection,
+            project,
+            limit=limit,
+            offset=offset,
+            connected_only=connected_only,
             relation_types=relation_types,
         )
     finally:

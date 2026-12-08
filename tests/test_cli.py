@@ -25,6 +25,7 @@ EXPECTED_COMMANDS = {
     "doctor",
     "edit",
     "embed",
+    "graph",
     "mcp",
     "move",
     "read",
@@ -61,6 +62,8 @@ def test_each_command_parses_its_required_arguments():
         ["move", "a.md", "--to", "b.md"],
         ["delete", "a.md"],
         ["context", "a.md"],
+        ["graph", "alpha"],
+        ["graph", "alpha", "--connected-only", "--limit", "5"],
         ["recent"],
         ["mcp"],
     ]
@@ -151,6 +154,32 @@ def test_context_relation_types_narrows_the_walk(tmp_path: Path, capsys):
     filtered = json.loads(capsys.readouterr().out)
     assert [item["title"] for item in filtered["related"]] == ["B"]
     assert filtered["relation_types"] == ["depends_on"]
+
+
+def test_graph_prints_one_project_s_subgraph(tmp_path: Path, capsys):
+    vault = str(tmp_path)
+    run(["--vault", vault, "write", "alpha/a1.md", "--title", "A1", "--content",
+         "- depends_on [[A2]]\n"])
+    run(["--vault", vault, "write", "alpha/a2.md", "--title", "A2", "--content", "# A2\n"])
+    run(["--vault", vault, "write", "beta/b1.md", "--title", "B1", "--content", "# B1\n"])
+    capsys.readouterr()
+
+    assert run(["--vault", vault, "graph", "alpha", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["project"]["name"] == "alpha"
+    assert sorted(node["file_path"] for node in payload["nodes"]) == [
+        "alpha/a1.md",
+        "alpha/a2.md",
+    ]
+    assert [
+        (edge["from_path"], edge["relation_type"], edge["to_path"])
+        for edge in payload["edges"]
+    ] == [("alpha/a1.md", "depends_on", "alpha/a2.md")]
+
+    # A project with no notes is empty, not an error.
+    assert run(["--vault", vault, "graph", "docker", "--json"]) == 0
+    empty = json.loads(capsys.readouterr().out)
+    assert empty["nodes"] == [] and empty["project"]["name"] == "docker"
 
 
 def test_a_malformed_temporal_filter_is_refused(tmp_path: Path, capsys):

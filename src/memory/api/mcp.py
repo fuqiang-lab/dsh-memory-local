@@ -191,6 +191,31 @@ def build_server(vault_root: Path) -> Any:
         )
 
     @server.tool(annotations={"readOnlyHint": True})
+    def note_graph(
+        project: str,
+        limit: int | None = None,
+        offset: int = 0,
+        connected_only: bool = False,
+        relation_types: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """One project's subgraph: its notes and the edges between them.
+
+        Unlike context, this does not start from a note -- it reports every note the
+        project holds and every relation those notes declare, so it answers "what does
+        this project look like" rather than "what is near this note".
+        """
+        return guarded(
+            lambda: tools.project_graph(
+                root,
+                project,
+                limit=limit,
+                offset=offset,
+                connected_only=connected_only,
+                relation_types=relation_types,
+            )
+        )
+
+    @server.tool(annotations={"readOnlyHint": True})
     def note_recent(
         since: str | None = None,
         limit: int = 20,

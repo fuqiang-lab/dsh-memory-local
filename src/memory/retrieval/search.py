@@ -61,6 +61,19 @@ def _scope_conditions(
 ) -> list[str]:
     conditions: list[str] = []
 
+    if query.project_ids is not None:
+        if not query.project_ids:
+            # An explicitly empty scope matches nothing, rather than silently widening to
+            # the whole vault: a caller that resolved no projects asked for no results.
+            conditions.append("1 = 0")
+        else:
+            placeholders = ", ".join(
+                f":pid_{index}" for index in range(len(query.project_ids))
+            )
+            for index, project_id in enumerate(query.project_ids):
+                params[f"pid_{index}"] = project_id
+            conditions.append(f"search_row.project_id IN ({placeholders})")
+
     row_types = [item.row_type for item in item_types]
     if row_types:
         placeholders = ", ".join(f":rit_{index}" for index in range(len(row_types)))
@@ -179,6 +192,17 @@ def _allowed_entities(
     for index, entity_id in enumerate(entity_ids):
         params[f"eid_{index}"] = entity_id
     conditions = [f"id IN ({placeholders})"]
+
+    if query.project_ids is not None:
+        if not query.project_ids:
+            conditions.append("1 = 0")
+        else:
+            project_placeholders = ", ".join(
+                f":vpid_{index}" for index in range(len(query.project_ids))
+            )
+            for index, project_id in enumerate(query.project_ids):
+                params[f"vpid_{index}"] = project_id
+            conditions.append(f"project_id IN ({project_placeholders})")
 
     if query.note_types:
         types = ", ".join(f":vnt_{index}" for index in range(len(query.note_types)))
