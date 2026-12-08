@@ -16,7 +16,7 @@ from pathlib import Path
 
 from memory.api.tools import note_payload, window_label
 from memory.index.project import reindex_vault
-from memory.retrieval.context import MAX_DEPTH, build_context
+from memory.retrieval.context import MAX_DEPTH, build_context, project_subgraph
 from memory.retrieval.query import (
     SearchItemType,
     SearchMode,
@@ -413,6 +413,43 @@ def command_recent(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_graph(args: argparse.Namespace) -> int:
+    """Print one project's subgraph: its notes and the edges between them."""
+    vault_root = resolve_vault(args.vault)
+    connection = open_index(vault_root)
+    try:
+        payload = project_subgraph(
+            connection,
+            args.project_name,
+            limit=args.limit,
+            offset=args.offset,
+            connected_only=args.connected_only,
+            relation_types=_split(args.relation_types),
+        )
+    finally:
+        connection.close()
+
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+
+    project = payload["project"]
+    label = project["name"] or "(vault root)"
+    print(f"project {label}  ({project['root_path'] or '.'})")
+    shown = len(payload["nodes"])
+    print(f"  notes {shown}/{payload['total_nodes']}   edges {payload['total_edges']}")
+    if not payload["nodes"]:
+        print("  no notes in this project")
+        return 0
+    for node in payload["nodes"]:
+        print(f"  {node['file_path']}  ({node['title']})")
+    for edge in payload["edges"]:
+        print(f"  {edge['from_path']} --{edge['relation_type']}--> {edge['to_path']}")
+    for item in payload["dangling"]:
+        print(f"  {item['from_path']} --{item['relation_type']}--> [[{item['to_name']}]] (dangling)")
+    return 0
+
+
 def command_mcp(args: argparse.Namespace) -> int:
     vault_root = resolve_vault(args.vault)
     from memory.api.mcp import serve
@@ -508,6 +545,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     context.add_argument("--json", action="store_true")
     context.set_defaults(handler=command_context)
+
+    graph = sub.add_parser(
+        "graph", help="one project's notes and the edges between them"
+    )
+    graph.add_argument("project_name", help="project name or the directory it owns")
+    graph.add_argument("--limit", type=int, help="at most this many notes")
+    graph.add_argument("--offset", type=int, default=0)
+    graph.add_argument(
+        "--connected-only",
+        action="store_true",
+        help="omit notes that no relation touches",
+    )
+    graph.add_argument(
+        "--relation-types",
+        help="comma-separated relation types to include; excludes inferred links_to",
+    )
+    graph.add_argument("--json", action="store_true")
+    graph.set_defaults(handler=command_graph)
 
     recent = sub.add_parser("recent", help="what changed lately")
     recent.add_argument("--since", help="7d, 24h, or a date")
